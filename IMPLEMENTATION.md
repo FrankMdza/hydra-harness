@@ -6602,3 +6602,19 @@ ticket plus one ticket per new phrase.
 Since build ticket 314, the ticket report removes the temporary layout recursively,
 first unlinking its `runs` symlink. Its regression test plants nested directories from
 show and checks that the report leaves no `.puppets-report-*` root or changes to records.
+
+## The signed round manifest, since build ticket 382
+
+`crates/manifest-sign` checks a round manifest and returns artifact bytes only after the checks pass. The workspace picks the crate up through `crates/*`. `hydra` gains no dependency on it.
+
+The manifest is one canonical JSON object. It binds the schema `hydra-round-manifest-v1`, the algorithms Ed25519 and ML-DSA-65, both key ids, the round, the base model SHA-256, and each artifact's path, length and SHA-256. Paths are sorted. A repeated path, an absolute path, or a `..` segment is refused. The signed bytes are that JSON prefixed by `hydra-round-manifest-v1` and a newline. ML-DSA-65 signs them through `fips204` 0.5.0 with the `ml-dsa-65` feature only, and passes that same label as the context string. Ed25519 signs the same bytes through `ed25519-dalek` 2.2.0. Both signatures have to verify. The key id is the SHA-256 of the public key. The caller passes the pinned public keys. The file does not carry the keys.
+
+Key custody is the design from map 139 question 4 and is not built. Each round gets a fresh key pair under a `signer` user on the VM, separate from `trainer`. The signer signs only after training exits. The Mac pins the public key before anything is uploaded.
+
+`fips204` 0.5.0 is pre-1.0. It has one crates.io owner and no named audit. Nothing here is FIPS-validated. A signature proves origin and integrity and not honest training. A key the training code can reach signs whatever that code produces.
+
+The known-answer tests run NIST's ML-DSA-65 vectors from ACVP-Server commit `975de31eb83d87039ec88934fdc47d8c312b892d` through the public API of `fips204`. Key generation group 2 passed 25 of 25. External pure signature generation, groups 3 and 15, passed 30 of 30. External pure signature verification, group 3, passed 15 of 15, counting both accepts and rejects. The vendored files are that subset. The NIST notice is kept beside them. `deny.toml` allows crate licences and does not govern these files.
+
+`libcrux-ml-dsa` 0.0.11 verifies in the tests only. It accepted a signature from `fips204` and refused a flipped message byte. It agreed with one accepted vector and one rejected vector. It is not a library dependency.
+
+Round one's adapter is not in this checkout. The load test reads `tests/fixtures/round-one-adapter.bin`, a stand-in, and refuses a flipped artifact byte, a flipped manifest byte, a flipped signature of either algorithm, a wrong key of either algorithm, and a missing signature of either algorithm.

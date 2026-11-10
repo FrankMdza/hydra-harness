@@ -1,0 +1,18 @@
+These files are a subset of the NIST ACVP internalProjection.json vectors.
+The National Institute of Standards and Technology is the source.
+Source repository: usnistgov/ACVP-Server
+Commit: 975de31eb83d87039ec88934fdc47d8c312b892d
+Date of that commit: 2026-08-12
+
+Parent SHA-256, computed on 2026-11-10 before this subset was taken:
+ML-DSA-keyGen-FIPS204/internalProjection.json e67ee6540d40e11506c3c4e3b1f79fc1cefcd49820db99fc61f87cc8ba463baf
+ML-DSA-sigGen-FIPS204/internalProjection.json 72dcaf5f69853ca267ccd16af9cb40949786aca0fcfbf05d1ebeba132b93af22
+ML-DSA-sigVer-FIPS204/internalProjection.json 47cdd6314c7f746d02421ffcba89d4dbc7bb875ac49e07a029fdfc26fba55437
+
+Change, 2026-11-10: kept only the ML-DSA-65 cases this crate runs through the public API.
+keygen.json keeps test group 2, key generation.
+siggen.json keeps test groups 3 and 15, external pure signatures, deterministic and hedged.
+sigver.json keeps test group 3, external pure verification.
+Test case field values are the original strings. The JSON was re-encoded without extra whitespace.
+Other parameter sets, the pre-hash groups and the internal groups were left out.
+The NIST license notice is in NIST-LICENSE.txt and is unchanged.
