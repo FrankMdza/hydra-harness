@@ -419,6 +419,10 @@ pub enum Rule {
     WriteDenySubpath(String),
     /// Rule 3. A read deny on the corpus, the spawns, the pruned set or the approvals.
     ReadDenySubpath(String),
+    /// Rule 3b, build ticket 387. A read deny on a credential that is not the
+    /// launched provider's own, from [`credential_rules`]. `file` picks the
+    /// bubblewrap rendering, because a tmpfs mounts over a directory only.
+    CredentialReadDeny { path: String, file: bool },
     /// Rule 4. Denies connecting to a socket under the spawns directory, then
     /// allows this run's own `seats.sock`.
     UnixSocketConnectDeny {
@@ -473,6 +477,15 @@ pub fn rules_of(set: &PolicySet, spawn: &Spawn<'_>) -> Vec<Rule> {
     // Build ticket 141. A waiting seat request carries its session's task, so
     // the approval store is the corpus by another door too.
     rules.push(Rule::ReadDenySubpath(canonical(&spawn.layout.approvals())));
+    // Build ticket 387. A launch on a machine with no passwd entry fails
+    // earlier, building its environment, so the home is always there here.
+    if let Ok(home) = crate::env::real_home() {
+        let roots = [
+            spawn.layout.root().to_path_buf(),
+            crate::paths::hydra_home(),
+        ];
+        rules.extend(credential_rules(&home, &roots, spawn.provider));
+    }
     // Build ticket 140. The read denial above does not stop `connect`, and a
     // run could reach any socket in a sibling's spawn directory, measured
     // 2026-09-28. So every run's profile denies connecting to a socket under
@@ -585,6 +598,61 @@ pub fn rules_of(set: &PolicySet, spawn: &Spawn<'_>) -> Vec<Rule> {
     rules
 }
 
+/// The credential reads a run under `provider` is refused, build ticket 387.
+///
+/// Map 139 question 2: deny first. The list is `research/139-synthesis.md`'s.
+/// `~/.ssh` is denied whole, which covers its key subdirectory too. Each
+/// provider's own token file stays readable to a run of that provider,
+/// because a seatbelt profile binds the whole process tree and the provider
+/// has to log in. Its shell reads that file as well, and the Keychain stays
+/// reachable through `/usr/bin/security`; build 388 measures that gap.
+///
+/// `roots` are Hydra's tree and checkout, both `~/hydra` on a real machine,
+/// and each one's `.env` is denied. Public so a test can compose the rules
+/// against a scratch home, since [`rules_of`] reads the passwd entry.
+pub fn credential_rules(home: &Path, roots: &[PathBuf], provider: Provider) -> Vec<Rule> {
+    let mut dirs = vec![".ssh", ".config/gcloud", ".config/gh"];
+    let mut files: Vec<PathBuf> = vec![home.join("hydra/.env")];
+    files.extend(roots.iter().map(|root| root.join(".env")));
+    let every = [
+        Provider::Claude,
+        Provider::CursorAgent,
+        Provider::Agy,
+        Provider::Codex,
+    ];
+    for other in every.into_iter().filter(|p| *p != provider) {
+        match other {
+            Provider::Claude => files.push(home.join(".claude/.credentials.json")),
+            Provider::Codex => files.push(home.join(".codex/auth.json")),
+            // `cursor-agent` writes temporary copies of `cli-config.json`
+            // beside it, so the directory goes whole.
+            Provider::CursorAgent => dirs.push(".cursor"),
+            Provider::Agy => files.extend(
+                [
+                    ".gemini/oauth_creds.json",
+                    ".gemini/gemini-credentials.json",
+                    ".gemini/antigravity-cli/antigravity-oauth-token",
+                ]
+                .map(|rel| home.join(rel)),
+            ),
+        }
+    }
+    let mut seen = Vec::new();
+    let mut rules = Vec::new();
+    let named = dirs
+        .into_iter()
+        .map(|rel| (home.join(rel), false))
+        .chain(files.into_iter().map(|path| (path, true)));
+    for (path, file) in named {
+        let path = canonical(&path);
+        if !seen.contains(&path) {
+            seen.push(path.clone());
+            rules.push(Rule::CredentialReadDeny { path, file });
+        }
+    }
+    rules
+}
+
 /// The SBPL text for `rules`: the two header lines, then one line per rule.
 pub fn render_sbpl(rules: &[Rule]) -> String {
     let mut lines = vec!["(version 1)".to_string(), "(allow default)".to_string()];
@@ -605,6 +673,13 @@ pub fn render_sbpl(rules: &[Rule]) -> String {
             }
             Rule::ReadDenySubpath(path) => {
                 lines.push(format!(r#"(deny file-read* (subpath "{}"))"#, escape(path)));
+            }
+            Rule::CredentialReadDeny { path, file } => {
+                let filter = if *file { "literal" } else { "subpath" };
+                lines.push(format!(
+                    r#"(deny file-read* ({filter} "{}"))"#,
+                    escape(path)
+                ));
             }
             Rule::BoundedReadDataDeny(path) => {
                 lines.push(format!(
@@ -792,6 +867,18 @@ pub fn translate_rule_to_bwrap(rule: &Rule) -> std::result::Result<Vec<String>, 
             Ok(vec!["--ro-bind".to_string(), path.clone(), path.clone()])
         }
         Rule::ReadDenySubpath(path) | Rule::BoundedReadDataDeny(path) => {
+            Ok(vec!["--tmpfs".to_string(), path.clone()])
+        }
+        // A path that is not there holds nothing to read, and a mount on it
+        // would create it on the host under `--dev-bind / /`. A file gets
+        // `/dev/null` over it, so a read succeeds and returns nothing.
+        Rule::CredentialReadDeny { path, .. } if !Path::new(path).exists() => Ok(Vec::new()),
+        Rule::CredentialReadDeny { path, file: true } => Ok(vec![
+            "--ro-bind".to_string(),
+            "/dev/null".to_string(),
+            path.clone(),
+        ]),
+        Rule::CredentialReadDeny { path, file: false } => {
             Ok(vec!["--tmpfs".to_string(), path.clone()])
         }
         Rule::UnixSocketConnectDeny {
@@ -1277,6 +1364,7 @@ mod tests {
                 Rule::InteractiveTtyTiocstiDeny { .. } => "interactive-tiocsti",
                 Rule::WriteDenySubpath(_) => "write-deny",
                 Rule::ReadDenySubpath(_) => "read-deny",
+                Rule::CredentialReadDeny { .. } => "credential",
                 Rule::UnixSocketConnectDeny { .. } => "socket",
                 Rule::BoundedReadDataDeny(_) => "bounded-read-data",
                 Rule::ReadAllowSubpath { .. } => "read-allow",
@@ -1573,6 +1661,7 @@ mod tests {
                 "tiocsti",
                 "write-deny",
                 "read-deny",
+                "credential",
                 "socket",
                 "read-allow",
                 "metadata",
@@ -1618,6 +1707,7 @@ mod tests {
                 "tiocsti",
                 "write-deny",
                 "read-deny",
+                "credential",
                 "socket",
                 "bounded-read-data",
                 "read-allow",
@@ -1646,6 +1736,83 @@ mod tests {
             args[args.len() - 3..],
             ["--ro-bind", wt.as_str(), wt.as_str()]
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Build ticket 387. Each provider keeps its own token and loses every
+    /// other one, and bubblewrap renders a file and a directory differently.
+    #[test]
+    fn credential_rules_keep_the_own_token_and_render_files_on_bubblewrap() {
+        let root = std::env::temp_dir().join(format!("hydra-credential-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        std::fs::write(home.join(".codex/auth.json"), "dummy\n").unwrap();
+        let roots = [home.join("hydra")];
+        let path = |rel: &str| canonical(&home.join(rel));
+        let names = |rules: &[Rule]| -> Vec<String> {
+            rules
+                .iter()
+                .map(|rule| match rule {
+                    Rule::CredentialReadDeny { path, .. } => path.clone(),
+                    other => panic!("not a credential rule: {other:?}"),
+                })
+                .collect()
+        };
+        let own = [
+            (Provider::Claude, vec![".claude/.credentials.json"]),
+            (Provider::Codex, vec![".codex/auth.json"]),
+            (Provider::CursorAgent, vec![".cursor"]),
+            (
+                Provider::Agy,
+                vec![
+                    ".gemini/oauth_creds.json",
+                    ".gemini/gemini-credentials.json",
+                    ".gemini/antigravity-cli/antigravity-oauth-token",
+                ],
+            ),
+        ];
+        for (provider, _) in &own {
+            let denied = names(&credential_rules(&home, &roots, *provider));
+            for rel in [".ssh", ".config/gcloud", ".config/gh", "hydra/.env"] {
+                assert!(denied.contains(&path(rel)), "{provider:?} reads {rel}");
+            }
+            for (other, theirs) in &own {
+                for rel in theirs {
+                    assert_eq!(
+                        denied.contains(&path(rel)),
+                        other != provider,
+                        "{provider:?} and {rel}"
+                    );
+                }
+            }
+            // `hydra/.env` is both the home entry and the root's, named once.
+            let env = path("hydra/.env");
+            assert_eq!(denied.iter().filter(|p| **p == env).count(), 1);
+        }
+
+        let rules = credential_rules(&home, &roots, Provider::Claude);
+        let rendered = |rel: &str| {
+            let want = path(rel);
+            rules
+                .iter()
+                .find(|rule| matches!(rule, Rule::CredentialReadDeny { path, .. } if *path == want))
+                .map(|rule| translate_rule_to_bwrap(rule).unwrap())
+                .unwrap()
+        };
+        let ssh = path(".ssh");
+        let auth = path(".codex/auth.json");
+        assert_eq!(rendered(".ssh"), ["--tmpfs", ssh.as_str()]);
+        assert_eq!(
+            rendered(".codex/auth.json"),
+            ["--ro-bind", "/dev/null", auth.as_str()]
+        );
+        assert!(rendered(".config/gh").is_empty());
+        assert!(rendered("hydra/.env").is_empty());
+        let text = render_sbpl(&rules);
+        assert!(text.contains(&format!(r#"(deny file-read* (subpath "{ssh}"))"#)));
+        assert!(text.contains(&format!(r#"(deny file-read* (literal "{auth}"))"#)));
         let _ = std::fs::remove_dir_all(&root);
     }
 
