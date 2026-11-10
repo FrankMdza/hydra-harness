@@ -5201,6 +5201,14 @@ own session id. `run_start` carries `command` and `resumed_from`, the row contra
 on 2026-09-08. The source record is never rewritten, and the continuation is a run of its own
 with a fresh id, worktree and gate.
 
+**Build ticket 390 tallies parents blocking inside `delegate`.** `waiting_parents::measure` in
+`src/waiting_parents.rs` walks `runs/` read-only. Each child with a `parent_run_id` whose
+parent is recorded names one wait, capped at the delegate face's ten minutes at 200 MB each.
+Interactive parents are skipped. The tally reports how many parents delegated, the peak
+concurrent waits, RAM-megabyte-seconds, and whether the peak sits strictly under 400 MB.
+`tests/waiting_parents.rs` asserts a two-parent fixture and carries an ignored test for the
+machine corpus.
+
 **A resumed run keeps its source's depth and its source's bound, since build ticket 389.**
 Before it, `resume_in` passed `parent: None` and `Lineage::of` read that as a human at depth
 0, so a resumed depth 2 child could delegate two more levels and was checked against no

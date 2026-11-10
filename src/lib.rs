@@ -60,6 +60,7 @@ pub mod spawn_config;
 pub mod status;
 pub mod stop;
 pub mod usage;
+pub mod waiting_parents;
 pub mod walk;
 pub mod watch;
 pub mod worktree;
