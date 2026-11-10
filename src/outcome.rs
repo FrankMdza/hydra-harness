@@ -260,12 +260,15 @@ pub fn derive(run: &Run) -> Option<Derived> {
                 text.split("; ").any(|note| {
                     note != crate::watch::PTY_HELD_NOTE
                         && !note.starts_with(crate::stop::GROUP_CLEANUP_NOTE)
+                        && !note.starts_with(crate::skills::COPY_MISMATCH_NOTE)
                 })
             }) {
                 // Hydra stopped rather than the child. The tee broke, and the
                 // child may have gone on to finish perfectly; the record is
                 // short and its own fate is not in the file. Calling that
-                // `crashed` would assert a death nothing witnessed.
+                // `crashed` would assert a death nothing witnessed. A skill
+                // copy that no longer matches the snapshot is a fidelity note,
+                // the same as the pty and group notes, and does not count.
                 Outcome::Failed
             } else if run.provider.as_deref() == Some("cursor-agent") {
                 // `cursor-agent` writes its terminator only on success

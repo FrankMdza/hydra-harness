@@ -1114,7 +1114,7 @@ fn remove_untracked<G: GitLocation + ?Sized>(checkout: &G, exclude: &[&str]) -> 
             continue;
         };
         if meta.is_dir() {
-            // An injected `codex` skill is a directory, and so is a whole skill
+            // An injected skill copy is a directory, and so is a whole skill
             // root when reap could not read which skills were injected. `git
             // clean` without `-x` drops only what is untracked and not ignored,
             // and only under this path, so a tracked file there stays. The copy

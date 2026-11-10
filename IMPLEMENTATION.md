@@ -6433,7 +6433,7 @@ directory still launches with that one denial case-blind. Whether such a repo is
 Map ticket 71 found that `codex` could not open a single skill Hydra injected: it reads only by
 shell, the snapshot sits under `~/hydra`, and build ticket 74 made the shell check refuse any
 command naming that. A panel of three readers chose a copy. `skills::inject` copies on
-`Provider::reads_skills_by_shell()`, true for `codex` only, with files 0444 and directories 0555,
+`Provider::copies_skills()`, true for `codex` and, since build ticket 398, for `agy`, with files 0444 and directories 0555,
 and keeps a symlink inside a skill as a link rather than following it. The seatbelt profile of a
 `codex` launch ends with a write deny on `<worktree>/.codex/skills`. At exit the watcher compares
 the copy with the snapshot in both directions, and a link swapped in or a `hydra.toml` added
@@ -6458,6 +6458,16 @@ Since build ticket 99 a failed injection still says what it left: `skills::injec
 `InjectError { partial, error }`, naming each skill before its link or copy is made, and
 `run::inject_skills` writes that list into the launch's `skills` group even on error, so the
 failure record names what reached the checkout and reap holds it back.
+
+## `agy` and its skills, since build ticket 398
+
+`agy` 1.5.5 does not list a skill whose directory is a symbolic link. Measured on 2026-11-10, outside any sandbox. A real directory under the directory passed with `--add-dir` was listed. A symbolic link to a directory holding the same `SKILL.md` was not. An `agy` launch that day was refused at once with `skill_collision` for both store skills. Nothing else held those names.
+
+`skills::inject` now copies for `agy` the same way it copies for `codex`. The copy lands under `.agents/skills/`. Files are mode 0444 and directories are mode 0555. A symlink inside a skill stays a link. `hydra.toml` is not copied. At exit the watcher compares the copy with the snapshot. A difference is appended to `run_end.error` after the signal and tee notes. The note starts with `the skill copy no longer matches the snapshot`, and its problems are joined with `, ` so the outcome split on `; ` keeps them in one clause. `skills.linked` still names the skills Hydra put in front of the provider. The record gains no new field. With a terminator the note is not read. Without one it is skipped the way the pty and group notes are, so an `agy` run that stopped before its terminator stays `crashed`.
+
+When the provider lists none of the skills it was linked, and no earlier collision check hit, the remediation says the cause is more likely the provider than a name. A listing that contains some of the linked names keeps the text about a name that is already taken. So does a hit from the checkout or from user scope, even when the listing missed every linked name.
+
+Harness spec 6.4 still describes a link for `agy` and a copy for `codex` only, because `codex` reads by shell. This build applies that copy mechanism to a second provider. It does not change the record contract. The spec paragraph was left for the session.
 
 ## CI
 

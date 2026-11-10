@@ -422,6 +422,41 @@ fn a_codex_skill_copy_that_changed_does_not_change_the_outcome() {
 }
 
 #[test]
+fn an_agy_skill_copy_note_does_not_change_the_outcome() {
+    // agy writes a terminator on every path, so a run with none is crashed.
+    // The copy note is fidelity text. Two problems stay in the one note, or
+    // the split on `; ` would read the second as Hydra having stopped.
+    let sandbox = Sandbox::new("agy-copy-note");
+    let worktree = sandbox.worktree();
+    let agy = |done: bool, error: Value| {
+        let mut record = Record::shaped(Shape {
+            provider: Some("agy"),
+            policy: Some("standard"),
+            policy_sha: Some(policies().sha()),
+            worktree: Some(&worktree),
+            ..Shape::default()
+        });
+        if done {
+            record.agy_result("SUCCESS", "done", None);
+        }
+        record.closed_with(json!({"exit_code": if done { 0 } else { 1 }, "error": error}))
+    };
+    let note = format!(
+        "{}: alpha/SKILL.md differs, alpha/refs/two.md is missing from the copy",
+        hydra::skills::COPY_MISMATCH_NOTE
+    );
+
+    assert_eq!(
+        outcome_of(&sandbox, &agy(true, json!(note.clone()))),
+        Some((Outcome::Completed, Source::Derived))
+    );
+    assert_eq!(
+        outcome_of(&sandbox, &agy(false, json!(note))),
+        outcome_of(&sandbox, &agy(false, Value::Null))
+    );
+}
+
+#[test]
 fn a_codex_turn_that_hit_its_usage_limit_is_rate_limited_and_not_failed() {
     // Record 01a0cfdb-e5c3's shape, 0.154.0, 2026-09-23: a tool item started,
     // then a top-level `error` frame and `turn.failed` with the same sentence,

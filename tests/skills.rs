@@ -411,7 +411,7 @@ fn agys_own_root_ignores_itself_the_same_way() {
     // 6.4's third row. This provider's root is `.agents/skills/`, and the
     // self-ignoring trick has to hold there too: `git status` clean and
     // `git add -A` staging nothing, which is what keeps `hydra reap` from
-    // committing Hydra's own links into the human's branch.
+    // committing what Hydra injected into the human's branch.
     let fixture = Fixture::new("agy-ignores");
     let layout = fixture.layout();
     let store = Store::open(&layout).unwrap();
@@ -647,6 +647,10 @@ fn the_copy_check_reports_a_changed_a_missing_and_an_added_file_and_nothing_on_a
     ] {
         assert!(note.contains(expected), "{expected:?} not in {note}");
     }
+    // The outcome derivation splits `run_end.error` on `; `. A second problem
+    // has to stay inside the one note, or a crash with only this note is read
+    // as Hydra having stopped. Directory order is not part of the note.
+    assert!(!note.contains("; "), "{note}");
 
     // A skill directory swapped for a link back into the snapshot would read
     // as identical through the link, so it is named on its own.
@@ -660,7 +664,8 @@ fn the_copy_check_reports_a_changed_a_missing_and_an_added_file_and_nothing_on_a
 }
 
 #[test]
-fn on_the_other_three_providers_the_skills_are_still_links() {
+fn on_claude_and_cursor_the_skills_are_still_links() {
+    // Build ticket 398 moved agy onto a copy. These two still link into the snapshot.
     let fixture = Fixture::new("still-links");
     let layout = fixture.layout();
     let store = Store::open(&layout).unwrap();
@@ -668,17 +673,113 @@ fn on_the_other_three_providers_the_skills_are_still_links() {
     let sha = store.pin(RUN_A).unwrap();
     let snapshot = store.snapshot(&layout, &sha).unwrap();
 
-    for (run_id, provider) in [
-        (RUN_A, Provider::Claude),
-        (RUN_B, Provider::CursorAgent),
-        ("01a07357-58a5-79e2-a25a-3df578a750b6", Provider::Agy),
-    ] {
+    for (run_id, provider) in [(RUN_A, Provider::Claude), (RUN_B, Provider::CursorAgent)] {
         let worktree = fixture.checkout(run_id);
         let injected = skills::inject(&worktree, provider, &snapshot, &sha).unwrap();
         let link = injected.root.join("alpha");
         assert!(link.is_symlink(), "{provider} should still link skills");
         assert_eq!(std::fs::read_link(&link).unwrap(), snapshot.join("alpha"));
     }
+}
+
+#[test]
+fn on_agy_the_skill_is_a_read_only_copy_with_the_snapshots_bytes() {
+    // agy 1.5.5 does not list a skill whose directory is a symbolic link.
+    // Measured 2026-11-10. The copy is the same tree codex gets.
+    let fixture = Fixture::new("agy-copy");
+    let layout = fixture.layout();
+    let store = Store::open(&layout).unwrap();
+    fixture.store_skill("alpha", "A probe. Marker AGY.", None);
+    let sha = store.pin(RUN_A).unwrap();
+    let snapshot = store.snapshot(&layout, &sha).unwrap();
+    let worktree = fixture.checkout(RUN_A);
+
+    let injected = skills::inject(&worktree, Provider::Agy, &snapshot, &sha).unwrap();
+    assert_eq!(injected.linked, vec!["alpha".to_string()]);
+    assert_eq!(injected.root, worktree.join(".agents/skills"));
+    assert_eq!(skills::record(&injected, None)["linked"], json!(["alpha"]));
+
+    let copy = injected.root.join("alpha");
+    assert!(copy.is_dir());
+    assert!(!copy.is_symlink());
+    let seen = std::fs::read_to_string(copy.join("SKILL.md")).unwrap();
+    let snap = std::fs::read_to_string(snapshot.join("alpha/SKILL.md")).unwrap();
+    assert_eq!(seen, snap);
+    assert!(seen.contains("Marker AGY"), "{seen}");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(copy.join("SKILL.md"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o444, "copied files are read-only");
+    }
+
+    // A real directory would read as the checkout's own skill. The launch
+    // check drops the names Hydra just wrote, or every agy launch collides
+    // with its own copy.
+    let user = skills::index::Index::user_scope(&fixture.home).unwrap();
+    let naive = skills::index::Index::project_scope(&injected.root).unwrap();
+    let before = skills::collision::check(
+        &injected,
+        Provider::Agy,
+        &fixture.home,
+        &user,
+        &naive,
+        Some(&["alpha".into()]),
+    );
+    assert_eq!(
+        before.len(),
+        1,
+        "the copy reads as a project skill: {before:?}"
+    );
+    let project =
+        skills::index::Index::project_scope_without(&injected.root, &injected.linked).unwrap();
+    let hits = skills::collision::check(
+        &injected,
+        Provider::Agy,
+        &fixture.home,
+        &user,
+        &project,
+        Some(&["alpha".into()]),
+    );
+    assert!(hits.is_empty(), "{hits:?}");
+}
+
+#[test]
+fn a_changed_agy_copy_is_caught() {
+    let fixture = Fixture::new("agy-copy-changed");
+    let layout = fixture.layout();
+    let store = Store::open(&layout).unwrap();
+    fixture.store_skill("alpha", "A probe.", None);
+    let sha = store.pin(RUN_A).unwrap();
+    let snapshot = store.snapshot(&layout, &sha).unwrap();
+    let worktree = fixture.checkout(RUN_A);
+    let injected = skills::inject(&worktree, Provider::Agy, &snapshot, &sha).unwrap();
+    let copy = injected.root.join("alpha");
+
+    assert_eq!(
+        skills::copy_mismatch(&injected.root, &snapshot, &injected.linked),
+        None
+    );
+
+    Command::new("chmod")
+        .args(["-R", "u+w"])
+        .arg(&injected.root)
+        .status()
+        .unwrap();
+    std::fs::write(copy.join("SKILL.md"), "rewritten\n").unwrap();
+
+    let note = skills::copy_mismatch(&injected.root, &snapshot, &injected.linked).unwrap();
+    assert!(note.starts_with(skills::COPY_MISMATCH_NOTE), "{note}");
+    assert!(note.contains("alpha/SKILL.md differs"), "{note}");
+    assert!(
+        !note.contains("codex"),
+        "the note names the copy, not one provider: {note}"
+    );
 }
 
 #[test]

@@ -401,12 +401,12 @@ pub struct Injected {
     pub root: PathBuf,
 }
 
-/// The note the watcher adds to `run_end.error` when a `codex` skill copy no
-/// longer matches the snapshot it was taken from. It is appended after any tee
-/// note, so it need not start the field. The outcome derivation never reads it:
-/// a `codex` run that reached `turn.completed` has a terminator, which makes the
-/// field a fidelity note, and one that did not is `failed` with or without it.
-pub const COPY_MISMATCH_NOTE: &str = "the codex skill copy no longer matches the snapshot";
+/// The note the watcher adds to `run_end.error` when a skill copy no longer
+/// matches the snapshot it was taken from. It is appended after any tee note,
+/// so it need not start the field. With a terminator present the outcome
+/// derivation does not read the field. Without one, a note that starts with
+/// this text is ignored the same way, so the note does not change the outcome.
+pub const COPY_MISMATCH_NOTE: &str = "the skill copy no longer matches the snapshot";
 
 /// Links the snapshot's admitted skills into the run's checkout.
 ///
@@ -495,7 +495,7 @@ fn link_skills(injected: &mut Injected, provider: Provider, snapshot: &Path) -> 
         // whether they arrived as links or as copies of the snapshot. The name
         // goes on before the write, so a failure below leaves it listed.
         linked.push(skill.name.clone());
-        if provider.reads_skills_by_shell() {
+        if provider.copies_skills() {
             copy_skill_tree(&skill.path, &link)
                 .with_context(|| format!("copying {} into {}", skill.name, root.display()))?;
         } else {
@@ -596,7 +596,7 @@ fn set_read_only_dir(_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Compares a `codex` skill copy with the snapshot it came from.
+/// Compares a skill copy with the snapshot it came from.
 ///
 /// Returns text for `run_end.error` when a linked skill differs, is missing, or
 /// when the copy gained a file the snapshot does not carry, checked from both
@@ -604,8 +604,8 @@ fn set_read_only_dir(_path: &Path) -> Result<()> {
 /// `hydra.toml` is never copied, so one found in the copy counts as added.
 ///
 /// Every byte of every copied skill is read twice, once per side, at exit and
-/// on `codex` only, so the cost grows with the admitted skills and not with the
-/// whole store.
+/// only for a provider that copies skills, so the cost grows with the admitted
+/// skills and not with the whole store.
 pub fn copy_mismatch(copy_root: &Path, snapshot: &Path, linked: &[String]) -> Option<String> {
     let mut problems = Vec::new();
     for name in linked {
@@ -646,7 +646,9 @@ pub fn copy_mismatch(copy_root: &Path, snapshot: &Path, linked: &[String]) -> Op
     if problems.is_empty() {
         None
     } else {
-        Some(format!("{}: {}", COPY_MISMATCH_NOTE, problems.join("; ")))
+        // `, ` rather than `; `, because the outcome derivation splits
+        // `run_end.error` on `; ` and a second problem must stay inside this note.
+        Some(format!("{}: {}", COPY_MISMATCH_NOTE, problems.join(", ")))
     }
 }
 

@@ -75,8 +75,9 @@ pub struct Launch {
     /// record beyond the sha on line 0.
     #[serde(default)]
     pub sandbox_profile: Option<PathBuf>,
-    /// Where the pinned snapshot lives, for comparing a `codex` skill copy at
-    /// exit. Absent on every other provider and on runs with no injected skills.
+    /// Where the pinned snapshot lives, for comparing a skill copy at exit.
+    /// Set when the provider copies its skills. Absent otherwise, and on runs
+    /// with no injected skills.
     #[serde(default)]
     pub skill_snapshot: Option<PathBuf>,
 }
@@ -194,7 +195,7 @@ pub fn watch(spec: &Path) -> Result<()> {
         }
     };
 
-    let linked_skills = if provider.reads_skills_by_shell() {
+    let linked_skills = if provider.copies_skills() {
         launch
             .run_start
             .get("skills")
@@ -328,7 +329,7 @@ pub fn watch(spec: &Path) -> Result<()> {
         });
     }
 
-    if provider.reads_skills_by_shell()
+    if provider.copies_skills()
         && let Some(snapshot) = &launch.skill_snapshot
         && !linked_skills.is_empty()
     {

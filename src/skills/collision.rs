@@ -30,6 +30,9 @@ pub struct Collision {
     pub name: String,
     /// What clashed, in the words the refusal shows a human.
     pub why: String,
+    /// The provider listed none of the skills it was linked, and no earlier
+    /// check found a clash. The remediation then names the provider.
+    provider_listing: bool,
 }
 
 /// The three tests, over one run's injection.
@@ -73,6 +76,7 @@ pub fn check(
         hits.push(Collision {
             name: name.clone(),
             why,
+            provider_listing: false,
         });
     }
 
@@ -88,6 +92,7 @@ pub fn check(
                     provider.skill_root(),
                     entry.path.display()
                 ),
+                provider_listing: false,
             });
         }
     }
@@ -103,23 +108,40 @@ pub fn check(
                      be the one silently dropped",
                     entry.path.display()
                 ),
+                provider_listing: false,
             });
         }
     }
 
     // The provider's own answer, which is the only test that needs no model of
-    // how it decides.
+    // how it decides. A listing that carries none of the linked names is read
+    // as the provider, once nothing earlier found a name that is taken. A
+    // listing that carries some of them is still a name.
     if let Some(resolved) = resolved {
-        for name in &injected.linked {
-            if !resolved.iter().any(|listed| listed == name) {
-                hits.push(Collision {
-                    name: name.clone(),
-                    why: format!(
-                        "{provider} was linked this skill and did not list it, so \
-                         something else resolved under the same name"
-                    ),
-                });
-            }
+        let missing: Vec<&String> = injected
+            .linked
+            .iter()
+            .filter(|name| !resolved.iter().any(|listed| listed == *name))
+            .collect();
+        let provider_listing = hits.is_empty()
+            && !injected.linked.is_empty()
+            && missing.len() == injected.linked.len();
+        for name in missing {
+            let why = if provider_listing {
+                format!(
+                    "{provider} was linked this skill and listed none of the skills it was linked"
+                )
+            } else {
+                format!(
+                    "{provider} was linked this skill and did not list it, so \
+                     something else resolved under the same name"
+                )
+            };
+            hits.push(Collision {
+                name: name.clone(),
+                why,
+                provider_listing,
+            });
         }
     }
 
@@ -128,12 +150,25 @@ pub fn check(
 
 /// What the refused run's record says, contract 6's `remediation`.
 pub fn remediation(hits: &[Collision]) -> String {
-    let mut lines = vec![format!(
-        "{} store skill {} a name that is already taken. Rename the store's copy \
-         or remove the other one, then launch again.",
-        hits.len(),
-        if hits.len() == 1 { "carries" } else { "carry" }
-    )];
+    let provider_side = !hits.is_empty() && hits.iter().all(|hit| hit.provider_listing);
+    let mut lines = vec![if provider_side {
+        format!(
+            "{n} {noun}. The provider listed none of the skills it was linked, so the cause is more likely the provider than a name. Check the provider version and what it lists, then launch again.",
+            n = hits.len(),
+            noun = if hits.len() == 1 {
+                "linked skill was not listed"
+            } else {
+                "linked skills were not listed"
+            }
+        )
+    } else {
+        format!(
+            "{} store skill {} a name that is already taken. Rename the store's copy \
+             or remove the other one, then launch again.",
+            hits.len(),
+            if hits.len() == 1 { "carries" } else { "carry" }
+        )
+    }];
     for hit in hits {
         lines.push(format!("{}: {}", hit.name, hit.why));
     }
@@ -223,6 +258,61 @@ mod tests {
         );
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert_eq!(hits[0].name, "alpha");
+        assert!(
+            hits[0]
+                .why
+                .contains("something else resolved under the same name"),
+            "{}",
+            hits[0].why
+        );
+        let text = remediation(&hits);
+        assert!(text.contains("already taken"), "{text}");
+        assert!(!text.contains("more likely the provider"), "{text}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn a_provider_that_lists_none_of_its_linked_skills_names_the_provider() {
+        // agy 1.5.5 listed its own skills and neither of the two it was linked.
+        // Nothing else held those names. The refusal was still the name text.
+        let home = home("listed-none");
+        let index = Index::user_scope(&home).unwrap();
+        let hits = check(
+            &injected(&["alpha", "beta"], &[]),
+            Provider::Agy,
+            &home,
+            &index,
+            &Index::default(),
+            Some(&["builtin-skill".into()]),
+        );
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert!(hits.iter().all(|hit| hit.provider_listing), "{hits:?}");
+        let text = remediation(&hits);
+        assert!(text.contains("more likely the provider"), "{text}");
+        assert!(text.contains("listed none"), "{text}");
+        assert!(!text.contains("already taken"), "{text}");
+        assert!(!text.contains("something else resolved"), "{text}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn a_taken_name_keeps_todays_text_even_when_the_listing_misses_every_skill() {
+        let home = home("taken-and-unlisted");
+        user_skill(&home, "alpha");
+        let index = Index::user_scope(&home).unwrap();
+        let hits = check(
+            &injected(&["alpha", "beta"], &[]),
+            Provider::Claude,
+            &home,
+            &index,
+            &Index::default(),
+            Some(&[]),
+        );
+        assert!(hits.len() > 1, "{hits:?}");
+        assert!(hits.iter().any(|hit| !hit.provider_listing));
+        let text = remediation(&hits);
+        assert!(text.contains("already taken"), "{text}");
+        assert!(!text.contains("more likely the provider"), "{text}");
         std::fs::remove_dir_all(&home).ok();
     }
 

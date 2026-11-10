@@ -181,12 +181,14 @@ impl Provider {
         }
     }
 
-    /// Whether this provider reads injected skills only through shell commands.
+    /// Whether admitted skills are copied into the worktree instead of linked.
     ///
-    /// `codex` has no read tool, so skills have to be plain files in the
-    /// worktree rather than links into the snapshot under `~/hydra`.
-    pub fn reads_skills_by_shell(self) -> bool {
-        matches!(self, Provider::Codex)
+    /// `codex` reads only by shell, and the shell check refuses a path under
+    /// `~/hydra`, so a link into the snapshot is unreadable. `agy` 1.5.5 does
+    /// not list a skill whose directory is a symbolic link. Measured on
+    /// 2026-11-10. Both get a copy, and the watcher compares it with the snapshot.
+    pub fn copies_skills(self) -> bool {
+        matches!(self, Provider::Codex | Provider::Agy)
     }
 
     /// The user-scope roots this provider reads, which the collision check
@@ -529,6 +531,7 @@ mod tests {
             vec![home.join(".gemini/config/skills")]
         );
         assert_eq!(Provider::Agy.skill_root(), ".agents/skills");
+        assert!(Provider::Agy.copies_skills());
         assert_eq!(Provider::Agy.subscription(), "google");
         assert_eq!(Provider::Agy.dialect(), crate::policy::Dialect::Agy);
     }
@@ -557,6 +560,8 @@ mod tests {
             vec![home.join(".claude/skills")]
         );
         assert_eq!(Provider::CursorAgent.skill_root(), ".cursor/skills");
+        assert!(!Provider::CursorAgent.copies_skills());
+        assert!(!Provider::Claude.copies_skills());
     }
 
     #[test]
@@ -579,6 +584,7 @@ mod tests {
             vec![home.join(".codex/skills")]
         );
         assert_eq!(Provider::Codex.skill_root(), ".codex/skills");
+        assert!(Provider::Codex.copies_skills());
         assert_eq!(Provider::Codex.subscription(), "openai");
         assert_eq!(Provider::Codex.dialect(), crate::policy::Dialect::Claude);
     }

@@ -975,7 +975,7 @@ fn phase_spawn(
             hydra_env: machine.hydra_env.clone(),
             run_start: handoff.line_zero.clone(),
             sandbox_profile: handoff.spawn.sandbox_profile.clone(),
-            skill_snapshot: if machine.request.provider.reads_skills_by_shell() {
+            skill_snapshot: if machine.request.provider.copies_skills() {
                 handoff.injected.as_ref().map(|injected| {
                     machine
                         .reserved

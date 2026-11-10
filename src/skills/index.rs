@@ -65,10 +65,11 @@ impl Index {
     }
 
     /// The project scope without the entries Hydra itself put there. Skipping
-    /// links was enough while every provider got a link; since build ticket 87
-    /// `codex` gets a copy, which is a real directory, and without this the
-    /// launch-time check read each copy as the checkout's own skill and refused
-    /// every `codex` launch as a collision with itself.
+    /// links was enough while every provider got a link. Since build ticket 87
+    /// `codex` gets a copy, which is a real directory, and since build ticket
+    /// 398 `agy` does too. Without this drop the launch-time check reads each
+    /// copy as the checkout's own skill and refuses the launch as a collision
+    /// with itself.
     pub fn project_scope_without(root: &Path, injected: &[String]) -> Result<Self> {
         let mut index = Self::project_scope(root)?;
         index
