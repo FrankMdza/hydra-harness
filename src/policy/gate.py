@@ -1840,6 +1840,17 @@ def evaluate(payload):
             "provider. The table is stale or the provider renamed a tool.".format(tool)
         )
 
+    # A row split on one argument, build ticket 426: agy's `manage_task` keeps
+    # its capability for `list`, `kill` and `status`, and `send_input`, which
+    # writes to a running command's stdin, is `opaque_shell` like
+    # `send_command_input`. Anything but a kept string, a missing field
+    # included, takes the refused side, so a renamed field fails closed.
+    split = HYDRA_CONFIG.get("action_rows", {}).get(tool)
+    if split is not None:
+        action = tool_input.get(split["field"])
+        if not isinstance(action, str) or action not in split["kept"]:
+            capability = "opaque_shell"
+
     pairs = target_paths(tool, tool_input, cwd)
     paths = [folded for folded, _, _ in pairs]
     shown = {folded: printed for folded, printed, _ in pairs}

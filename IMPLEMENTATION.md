@@ -286,6 +286,18 @@ interactive prompt on those two providers. It gets the facility back the day the
 is being typed. `command_status` stays `shell`, because reading a running command's output is not a
 command nobody saw, and the pair no longer shares a capability for that reason.
 
+**`manage_task` on `agy` had the same door until build ticket 426.** Its `Action` is `list`, `kill`,
+`status` or `send_input` on 1.5.8 and 1.5.9, and `send_input` writes `Input` to a running command's
+stdin. The row was `provider_native`, so `permissive` let a run type into a shell it had opened. The
+table can now split a row on one string field of `tool_input` (`Tool::kept_actions`, compiled as
+`action_rows`): `list`, `kill` and `status` keep `provider_native`, and any other value, a missing
+`Action` or one that is not a string answers to `opaque_shell`. None of the four actions starts a
+command, so the split refuses `send_input` and nothing else. The field name is read off the
+binary's `jsonschema` tag, where `Action` carries no `json` tag and Go writes it as `Action`. No hook
+payload has shown it yet, so a wrong name refuses every action rather than allowing one.
+`tests/gate.rs` drives each action under all five policies. With the check in `gate.py` disabled
+the test fails, because `permissive` then allows `send_input`.
+
 `mcp_call` met neither door. An MCP server's arguments are its own shape, so the table names no path
 field and `target_path` read nothing, and under `permissive` an MCP tool writing the corpus was
 allowed. `protected_path_named_in` walks every string in the call's arguments, at any depth, and
@@ -2123,7 +2135,8 @@ null. An empty string there would have matched every tool name and called the wh
 provider an MCP call.
 
 Of these three commandless rows, `command_status` and `notebook_execution` remain `shell`;
-`send_command_input` is `opaque_shell` and refused by every shipped policy.
+`send_command_input` is `opaque_shell` and refused by every shipped policy, and so is
+`manage_task` with any `Action` but `list`, `kill` or `status`, since build ticket 426.
 `send_command_input` writes stdin to a command already running, `command_status` collects its
 output, and `notebook_execution` runs the notebook's code. They are `shell` so that no policy
 denying shell hands a run half of it, and 7.4's named failure mode applies to all three.

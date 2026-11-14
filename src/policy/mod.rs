@@ -67,6 +67,10 @@ pub enum Capability {
     /// `hydra/unknown-tool`. The cost is real and named in `IMPLEMENTATION.md`:
     /// a run cannot answer an interactive prompt. It gets the facility back the
     /// day the gate can see what is being typed. Build ticket 59.
+    ///
+    /// `manage_task` on `agy` reaches it by one action: its `send_input` does
+    /// what `send_command_input` does, and the table's `kept_actions` sends every
+    /// other `Action` but `list`, `kill` and `status` here. Build ticket 426.
     OpaqueShell,
 }
 
@@ -1106,6 +1110,7 @@ pub fn compile(set: &PolicySet, spawn: &Spawn<'_>) -> Result<String> {
     let mut path_fields = serde_json::Map::new();
     let mut patch_path_tools = serde_json::Map::new();
     let mut cwd_default_tools = Vec::new();
+    let mut action_rows = serde_json::Map::new();
     for t in table.tools {
         // Unhooked rows exist for the replay, not for the hook. The hook never
         // fires for them, so the compiled config does not name them.
@@ -1121,6 +1126,12 @@ pub fn compile(set: &PolicySet, spawn: &Spawn<'_>) -> Result<String> {
         }
         if t.patch_paths {
             patch_path_tools.insert(t.name.to_string(), table.command_field.into());
+        }
+        if let Some((field, kept)) = t.kept_actions {
+            action_rows.insert(
+                t.name.to_string(),
+                serde_json::json!({ "field": field, "kept": kept }),
+            );
         }
     }
 
@@ -1218,6 +1229,7 @@ pub fn compile(set: &PolicySet, spawn: &Spawn<'_>) -> Result<String> {
         "path_fields": path_fields,
         "cwd_default_tools": cwd_default_tools,
         "patch_path_tools": patch_path_tools,
+        "action_rows": action_rows,
         "command_field": table.command_field,
         "refusals_file": spawn.gate_script.with_file_name("gate-refusals.jsonl"),
         "mcp_prefix": table.mcp_prefix,

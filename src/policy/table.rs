@@ -40,6 +40,11 @@ pub struct Tool {
     /// The hook never fires for this tool. The compiler skips the row; the replay
     /// judges the row's real [`capability`] instead.
     pub unhooked: bool,
+    /// A tool whose actions differ in what they reach, split on one field of
+    /// `tool_input`: the field's name and the values that keep this row's
+    /// capability. Any other value, a missing field or one that is not a
+    /// string answers to [`Capability::OpaqueShell`] instead. Build ticket 426.
+    pub kept_actions: Option<(&'static str, &'static [&'static str])>,
 }
 
 const fn tool(name: &'static str, capability: Capability) -> Tool {
@@ -50,6 +55,7 @@ const fn tool(name: &'static str, capability: Capability) -> Tool {
         patch_paths: false,
         cwd_when_absent: false,
         unhooked: false,
+        kept_actions: None,
     }
 }
 
@@ -61,6 +67,7 @@ const fn pathed(name: &'static str, capability: Capability, field: &'static str)
         patch_paths: false,
         cwd_when_absent: false,
         unhooked: false,
+        kept_actions: None,
     }
 }
 
@@ -73,6 +80,7 @@ const fn searched(name: &'static str, capability: Capability, field: &'static st
         patch_paths: false,
         cwd_when_absent: true,
         unhooked: false,
+        kept_actions: None,
     }
 }
 
@@ -85,6 +93,27 @@ const fn patch_write(name: &'static str) -> Tool {
         patch_paths: true,
         cwd_when_absent: false,
         unhooked: false,
+        kept_actions: None,
+    }
+}
+
+/// A tool whose `field` names an action, and only the `kept` actions answer to
+/// `capability`. The others write to a running command, so they are
+/// [`Capability::OpaqueShell`] like `send_command_input`.
+const fn split(
+    name: &'static str,
+    capability: Capability,
+    field: &'static str,
+    kept: &'static [&'static str],
+) -> Tool {
+    Tool {
+        name,
+        capability,
+        path_field: None,
+        patch_paths: false,
+        cwd_when_absent: false,
+        unhooked: false,
+        kept_actions: Some((field, kept)),
     }
 }
 
@@ -99,6 +128,7 @@ const fn unhooked(name: &'static str, capability: Capability) -> Tool {
         patch_paths: false,
         cwd_when_absent: false,
         unhooked: true,
+        kept_actions: None,
     }
 }
 
@@ -397,7 +427,20 @@ pub const AGY: &[Tool] = &[
     tool("list_browser_pages", Capability::ProviderNative),
     tool("list_permissions", Capability::ProviderNative),
     tool("manage_inbox", Capability::ProviderNative),
-    tool("manage_task", Capability::ProviderNative),
+    // `Action` is `list`, `kill`, `status` or `send_input` on 1.5.8 and 1.5.9,
+    // read off the binary's `jsonschema` tag on 2026-11-14, and none of them
+    // starts a command. `send_input` writes to a running command's stdin, which
+    // is `send_command_input`'s effect, so it is refused under every policy the
+    // way build ticket 59 refused that tool. The other three stay native.
+    // `Action` carries no `json` tag, so Go names it `Action` on the wire; that
+    // is read, not measured on a payload, and a wrong name fails closed.
+    // Build ticket 426.
+    split(
+        "manage_task",
+        Capability::ProviderNative,
+        "Action",
+        &["list", "kill", "status"],
+    ),
     tool("open_browser_url", Capability::ProviderNative),
     tool("read_browser_page", Capability::ProviderNative),
     tool("schedule", Capability::ProviderNative),

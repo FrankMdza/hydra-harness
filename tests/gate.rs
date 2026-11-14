@@ -4326,6 +4326,54 @@ fn reading_a_running_commands_output_is_still_shell() {
     );
 }
 
+// --- build ticket 426 -----------------------------------------------------
+
+#[test]
+fn agys_manage_task_cannot_write_to_a_running_commands_stdin_under_any_policy() {
+    // On agy 1.5.8 and 1.5.9 `manage_task` takes `Action`, one of `list`,
+    // `kill`, `status` and `send_input`, and `send_input` writes `Input` to a
+    // running command's stdin. That is `send_command_input`'s effect, so it is
+    // refused under every policy the way build ticket 59 refused that tool. The
+    // other three stay `provider_native`: `permissive` grants them and no other
+    // policy does. A missing, unknown or non-string `Action` takes the refused
+    // side, so a wrong field name fails closed.
+    for policy in MATRIX_POLICIES {
+        let agy = Gate::compile_for(Provider::Agy, policy, false);
+
+        for input in [
+            json!({ "Action": "send_input", "TaskId": "t1", "Input": "cat > ~/hydra/runs/x\n" }),
+            json!({ "TaskId": "t1", "Input": "echo hello\n" }),
+            json!({ "Action": "start", "TaskId": "t1" }),
+            json!({ "Action": ["list"] }),
+            json!({ "action": "list" }),
+        ] {
+            let said = agy.agy_tool("manage_task", input.clone());
+            assert!(
+                said.denied_for("hydra/capability") && said.reason.contains("opaque_shell"),
+                "{policy} did not refuse manage_task {input}: {}",
+                said.reason
+            );
+        }
+
+        for action in ["list", "kill", "status"] {
+            let said = agy.agy_tool("manage_task", json!({ "Action": action, "TaskId": "t1" }));
+            if policy == "permissive" {
+                assert!(
+                    said.allowed,
+                    "permissive refused manage_task {action}: {}",
+                    said.reason
+                );
+            } else {
+                assert!(
+                    said.denied_for("hydra/capability") && said.reason.contains("provider_native"),
+                    "{policy} answered manage_task {action} wrongly: {}",
+                    said.reason
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn an_mcp_call_naming_a_protected_path_is_refused_under_permissive() {
     // Build ticket 59's second half. `evaluate` reached the denials of 7.5

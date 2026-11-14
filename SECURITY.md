@@ -264,7 +264,10 @@ on disk, and a same-uid `ps -E` still reads the environment of your own terminal
   ordinary shell rows until build ticket 59, which meant a run under `permissive` could feed a
   protected path to a shell it had already opened. No policy grants them now, so a run on those two
   providers cannot answer an interactive prompt. That is a real loss and it is the right side of the
-  trade until the gate can see what is being typed.
+  trade until the gate can see what is being typed. Since build ticket 426 the same holds for
+  `agy`'s `manage_task` with `Action` set to `send_input`: it is refused under every policy, and
+  `list`, `kill` and `status` stay granted under `permissive` alone. An `Action` the table does
+  not list, or none, is refused as well.
 - **A run cannot relaunch the binary and name its own policy, since 2026-09-15, and the stop is a
   marker rather than a wall.** Harness spec 7.3 says a child is never wider than its parent and
   that a human at depth 0 is the only thing that widens anything. Until build ticket 57 nothing
