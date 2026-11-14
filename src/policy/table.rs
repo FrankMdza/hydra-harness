@@ -258,7 +258,10 @@ pub const CURSOR_MCP_PREFIX: &str = "MCP:";
 /// `--model gemini-3.8-flash-low`, on 1.1.26 and again on the recorded 1.1.27 run:
 /// the two lists are identical. Research 20 read fifty-six off a Claude id on
 /// 1.1.26 two days earlier; `list_permissions` is the difference and whether it is
-/// new or model-dependent is unmeasured.
+/// new or model-dependent is unmeasured. Build ticket 423 added three rows on
+/// 2026-11-14, read off the 1.5.8 binary rather than an init frame: `read_file`,
+/// `write_file` and `edit_file`, the file tools of the default toolset agy moved
+/// to when 1.2.7 retired `find_by_name`, `grep_search` and `list_dir` from it.
 ///
 /// **The field names are measured and the capabilities are Hydra's reading.** The
 /// four in the run above arrived on a real `PreToolUse` payload:
@@ -291,6 +294,23 @@ pub const AGY: &[Tool] = &[
     // rows for the same reason.
     tool("run_command", Capability::Shell),
     pathed("view_file", Capability::FileRead, "AbsolutePath"),
+    // The three file tools of agy's newer default toolset, read off the 1.5.8
+    // binary on 2026-11-14, build ticket 423. Run 01a1d882-2e6b on 2026-11-13
+    // was refused `hydra/unknown-tool` on its first `read_file` under
+    // `standard`. None of the three field names is measured on a hook payload.
+    // `read_file`'s schema in the binary is `Path`, "Path to the file to read
+    // (relative to the working directory or absolute)", beside optional
+    // `StartLine` and `EndLine`. A relative `Path` resolves against
+    // `workspacePaths[0]`, the worktree, the same as `view_file`'s.
+    pathed("read_file", Capability::FileRead, "Path"),
+    // `write_file` and `edit_file` carry `TargetFile`, "The target file to
+    // modify. Always specify the target file as the very first argument", with
+    // `Content`, `Append` and `Overwrite` on the first and `Target`,
+    // `Replacement` and `AllowMultiple` on the second. If the field is wrong
+    // the call is refused `hydra/no-path` under every policy, which fails
+    // closed.
+    pathed("write_file", Capability::FileWrite, "TargetFile"),
+    pathed("edit_file", Capability::FileWrite, "TargetFile"),
     pathed("list_dir", Capability::FileRead, "DirectoryPath"),
     pathed("write_to_file", Capability::FileWrite, "TargetFile"),
     // Measured on a real `PreToolUse` payload on 2026-09-08, on 1.1.27, run
@@ -661,7 +681,11 @@ mod tests {
             "write_to_file",
         ];
         assert_eq!(measured.len(), 57);
-        for name in measured {
+        // Read off the 1.5.8 binary on 2026-11-14, build ticket 423: the file
+        // tools of the newer default toolset, which no init frame has listed
+        // to this table yet.
+        let added = ["read_file", "write_file", "edit_file"];
+        for &name in measured.iter().chain(&added) {
             assert!(
                 AGY.iter().any(|t| t.name == name),
                 "{name} is offered by the provider and has no row, so 7.1 denies it"
@@ -669,7 +693,7 @@ mod tests {
         }
         assert_eq!(
             AGY.len(),
-            measured.len(),
+            measured.len() + added.len(),
             "the table names a tool the provider does not offer"
         );
     }

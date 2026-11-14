@@ -160,7 +160,7 @@ here is a date, and `tests/drift.rs` is what re-measures behaviour:
 |---|---|---|
 | `claude` | 2.1.263 | 2026-09-06. The specs were written against 2.1.257. Every flag in 6.7 still runs, and one claim about a flag was half wrong: `--restricted` drops what settings define and keeps what `--mcp-config` passes, which the section on `judge` below has. `tests/drift.rs` re-measures it per suite run |
 | `cursor-agent` | 2026.09.02-c22c1a3 | 2026-09-06, unchanged since 2026-09-02. Routed by ticket 09 on this build; the section on it below says what was measured and what was read off the bundle |
-| `agy` | 1.1.26, then 1.1.27 | 2026-09-06. Routed by ticket 10, and **it self-updated in the middle of that ticket**: the probes below were measured on 1.1.26 and the recorded run an hour later reported 1.1.27. Every measured claim held across the move, and the section on it says which came from which build |
+| `agy` | 1.1.26, then 1.1.27 | 2026-09-06. Routed by ticket 10, and **it self-updated in the middle of that ticket**: the probes below were measured on 1.1.26 and the recorded run an hour later reported 1.1.27. Every measured claim held across the move, and the section on it says which came from which build. On 2026-11-14 build ticket 423 read `read_file`, `write_file` and `edit_file` into the capability table off the 1.5.8 binary; no other row was re-read against that version |
 | `codex` | 0.154.0 | 2026-09-20, not routed on 2026-09-06. Built by ticket 48 from map ticket 58's reading of this version, measured on a logged-in binary on 2026-09-21, and still 0.154.0 on 2026-09-22. The section on it below says what was measured. Row added on 2026-09-24, the third hiring panel's H12. On 2026-10-21 the installed binary was 0.160.0, and `hydra doctor` has printed the mismatch since. Build ticket 338 measured the `webrun` row on 0.160.0 and nothing else, so this row still says 0.154.0 |
 
 
@@ -2094,6 +2094,28 @@ two days earlier; `list_permissions` is the difference and whether it is new or
 model-dependent is unmeasured. Like `claude`, this provider lists them all at process
 start, so the normalizer compares the list against the table and a rename comes back as
 a finding on the first record written after it.
+
+**Since build ticket 423 the table was read against 1.5.8, and only for three rows.** Run
+01a1d882-2e6b on 2026-11-13, a `read-only` panel seat on `gemini-4-argon-high` under
+`standard`, was refused `hydra/unknown-tool` on its first call, `read_file`. Version 1.2.7
+retired `find_by_name`, `grep_search` and `list_dir` from agy's default toolset, and the
+1.5.8 plugin importer maps a Claude Code agent with every tool to `read_file`, `edit_file`,
+`write_file`, `run_command`, `manage_task` and `search_web`. `view_file` is still in the
+binary, but the model reached for `read_file`, and the gate refused it. The table now has `read_file` as `file_read` on `Path` and `write_file` and
+`edit_file` as `file_write` on `TargetFile`. All three come from the 1.5.8 binary's own
+schemas and tool descriptions, as the 1.1.26 `jsonschema` rows did, and none of the three
+field names has been seen on a hook payload. `read_file`'s `Path` may be relative to the
+working directory, and the gate resolves it against `workspacePaths[0]`, the worktree, as
+it does for `view_file`. `tests/gate.rs` drives `read_file` under all five policies and the
+two writes under `standard` and `read-only`. The other fifty-seven rows were not
+re-measured. Every one still appears in the 1.5.8 binary except `browser_scroll_dom` and
+`delete_knowledge`. Those two rows stay until an init frame shows them missing, because a
+row for a tool that no longer exists refuses nothing. The binary also names tools the table
+lacks and these three rows do not cover, among them `code_search`, `search_in_file`,
+`view_content_chunk`, `read_terminal`, `run_workflow`, `task_boundary`, `notify_user` and
+`trajectory_search`. They stay unknown and refused until an init frame lists them and a
+measurement says what each does. The first agy record on 1.5.8 lists every name the table
+lacks as a finding.
 
 **MCP is a tool name here rather than a prefix.** `call_mcp_tool` is a row in the table,
 so `Table::mcp_prefix` became an `Option` and this provider's compiled config carries

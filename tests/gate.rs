@@ -3500,6 +3500,106 @@ fn a_relative_path_resolves_against_the_workspace_the_flag_named() {
 }
 
 #[test]
+fn agys_read_file_is_a_read_under_each_policy() {
+    // Build ticket 423. Run 01a1d882-2e6b on 1.5.8 was refused
+    // `hydra/unknown-tool` on its first `read_file` under `standard`. The
+    // field is `Path`, read off the binary and unmeasured on a payload, and it
+    // may be relative to the working directory.
+    for policy in ["standard", "read-only", "permissive"] {
+        let gate = Gate::agy(policy);
+        for path in [
+            gate.worktree.join("a.txt").to_string_lossy().into_owned(),
+            "a.txt".to_string(),
+        ] {
+            let read = gate.agy_tool("read_file", json!({ "Path": path }));
+            assert!(read.allowed, "{policy} {path}: {}", read.reason);
+        }
+    }
+    for policy in ["standard", "read-only"] {
+        let gate = Gate::agy(policy);
+        for path in ["/etc/hosts", "../escape.txt"] {
+            let read = gate.agy_tool("read_file", json!({ "Path": path }));
+            assert!(
+                read.denied_for("hydra/out-of-scope"),
+                "{policy} {path}: {}",
+                read.reason
+            );
+        }
+    }
+
+    // `curate` reads its own checkout and no worktree.
+    let curate = Gate::agy("curate");
+    let checkout = curate.checkout.clone().expect("a curate gate carries one");
+    let read = curate.agy_tool(
+        "read_file",
+        json!({ "Path": checkout.join("naming/SKILL.md").to_string_lossy() }),
+    );
+    assert!(read.allowed, "curate: {}", read.reason);
+    let read = curate.agy_tool(
+        "read_file",
+        json!({ "Path": curate.worktree.join("a.txt").to_string_lossy() }),
+    );
+    assert!(
+        read.denied_for("hydra/out-of-scope"),
+        "curate: {}",
+        read.reason
+    );
+
+    // `judge` grants nothing, and the refusal says so rather than calling the
+    // tool unknown.
+    let judge = Gate::agy("judge");
+    let read = judge.agy_tool(
+        "read_file",
+        json!({ "Path": judge.worktree.join("a.txt").to_string_lossy() }),
+    );
+    assert!(
+        read.denied_for("hydra/capability"),
+        "judge: {}",
+        read.reason
+    );
+
+    // A call without `Path` names nothing the scope can check.
+    let read = Gate::agy("standard").agy_tool("read_file", json!({ "StartLine": 1 }));
+    assert!(read.denied_for("hydra/no-path"), "{}", read.reason);
+}
+
+#[test]
+fn agys_write_file_and_edit_file_are_writes_scoped_by_target_file() {
+    // Build ticket 423, the same toolset. Both carry `TargetFile`, read off the
+    // binary. A wrong field would be `hydra/no-path` under every policy.
+    let gate = Gate::agy("standard");
+    let inside = gate.worktree.join("out.txt");
+    for (tool, args) in [
+        (
+            "write_file",
+            json!({ "TargetFile": inside.to_string_lossy(), "Content": "x" }),
+        ),
+        (
+            "edit_file",
+            json!({ "TargetFile": inside.to_string_lossy(), "Target": "x", "Replacement": "y" }),
+        ),
+    ] {
+        let decision = gate.agy_tool(tool, args.clone());
+        assert!(decision.allowed, "{tool}: {}", decision.reason);
+        let mut outside = args;
+        outside["TargetFile"] = json!("/tmp/t423-outside.txt");
+        let decision = gate.agy_tool(tool, outside);
+        assert!(
+            decision.denied_for("hydra/out-of-scope"),
+            "{tool}: {}",
+            decision.reason
+        );
+        let decision = Gate::agy("read-only")
+            .agy_tool(tool, json!({ "TargetFile": inside.to_string_lossy() }));
+        assert!(
+            decision.denied_for("hydra/capability"),
+            "{tool}: {}",
+            decision.reason
+        );
+    }
+}
+
+#[test]
 fn agy_names_its_mcp_tool_and_carries_no_prefix() {
     // `call_mcp_tool` is a row in the table rather than a prefix, so this
     // provider's compiled config has no `mcp_prefix` at all. An empty string
