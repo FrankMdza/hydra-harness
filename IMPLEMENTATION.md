@@ -5304,6 +5304,23 @@ the continuation, not in the reaped worktree of the source run. `append_resume_a
 the recorded `exec --json -C ...` argv with the resume shape above rather than splicing three
 words ahead of it.
 
+**A resume says where the source's edits are, since build ticket 424.** The continuation's
+fresh worktree follows from spec 6.3, which gives every recorded run one, and spec 5, which
+mints the resume a fresh run id. It does not hold the source's edits, and on 2026-11-13 a
+resumed run of build 415 came back remembering them and stopped. When the source's line 0
+names a `worktree.path`, `resume_in` now prints one line on stderr before the launch: the old
+path, whether it still exists, and, if it does, how many uncommitted and ignored files it
+holds. It also puts one paragraph ahead of the task, after the preamble, saying the earlier
+edits are not in this checkout and naming where they were made. The preamble itself is
+unchanged, because it is protected config #4 and says three things. The counts come from
+`git status --porcelain=v1 -z --untracked-files=all --no-renames` and `git ls-files --others
+--ignored --exclude-standard -z`, run through `CheckoutGit::for_run`, so binding the old
+checkout sweeps its private directory and rebuilds its index from `HEAD` the way `hydra
+reap` does, and leaves the files on disk alone. A source run under `--shared-tree` gets no
+line and no note. `tests/resume.rs` pins the counts, the message and the note on a real
+two-file, three-ignored worktree, a reaped one and a shared-tree one, and launches nothing.
+The gate is unchanged.
+
 **The run that built it reached the real harness from inside the gate.** The model's first
 tests called `resume()` with `Layout::discover()`, which found `~/hydra`, and three spawn
 directories with a compiled gate, a `settings.json` and a `launch.json` naming `claude

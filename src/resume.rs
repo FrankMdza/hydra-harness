@@ -111,9 +111,18 @@ pub fn resume_in(layout: &Layout, request: Request) -> Result<Call> {
 
     let floor_lifted = start["floor_lifted"].as_bool().unwrap_or(false);
 
+    let task = request.task.unwrap_or_else(|| DEFAULT_TASK.to_string());
+    let task = match old_worktree(&request.run_id, &start) {
+        Some(old) => {
+            eprintln!("hydra: {}", old.message(&request.run_id));
+            old.task(&task)
+        }
+        None => task,
+    };
+
     run(RunRequest {
         provider,
-        task: request.task.unwrap_or_else(|| DEFAULT_TASK.to_string()),
+        task,
         model,
         policy: policy.to_string(),
         floor_lifted,
@@ -126,6 +135,134 @@ pub fn resume_in(layout: &Layout, request: Request) -> Result<Call> {
         working_dir: Some(cwd),
         quiet: false,
         handed_off: None,
+    })
+}
+
+/// The source run's checkout, as `hydra resume` finds it before the launch.
+///
+/// Build ticket 424: a continuation runs in a worktree of its own, seeded from
+/// the source's repo, because harness spec 6.3 gives every recorded run one and
+/// a resume mints a fresh run id. The source's edits stay in its old checkout,
+/// which `standard` scopes the new run's file tools away from. The session comes
+/// back remembering that work, so the human and the resumed run are both told
+/// where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldWorktree {
+    pub path: PathBuf,
+    /// `None` when the checkout is gone or git could not read it.
+    pub counts: Option<Counts>,
+    /// Why there are no counts for a checkout that exists.
+    pub unread: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counts {
+    /// Tracked files that differ from `HEAD`, plus untracked files git does
+    /// not ignore.
+    pub uncommitted: usize,
+    /// Untracked files git ignores, such as build outputs.
+    pub ignored: usize,
+}
+
+impl OldWorktree {
+    pub fn exists(&self) -> bool {
+        self.path.is_dir()
+    }
+
+    /// The line `hydra resume` prints on stderr before it launches.
+    pub fn message(&self, run_id: &str) -> String {
+        let path = self.path.display();
+        if !self.exists() {
+            return format!(
+                "run {run_id}'s worktree {path} no longer exists. The resumed run gets a \
+                 fresh worktree, so none of its earlier edits will be there"
+            );
+        }
+        let found = match (&self.counts, &self.unread) {
+            (Some(counts), _) => format!(
+                "{} uncommitted and {} ignored file(s)",
+                counts.uncommitted, counts.ignored
+            ),
+            (None, Some(why)) => format!("files git could not count ({why})"),
+            (None, None) => "files git could not count".to_string(),
+        };
+        format!(
+            "run {run_id}'s worktree {path} still exists with {found}. The resumed run gets \
+             a fresh worktree seeded from the repo, so those files will not be in it"
+        )
+    }
+
+    /// The resumed run's task: one note on where its earlier edits are, then
+    /// the task. It rides after the preamble, as every task does, because the
+    /// preamble is protected config #4 and says three things and no more.
+    pub fn task(&self, task: &str) -> String {
+        let path = self.path.display();
+        let state = if self.exists() {
+            "it still exists outside this checkout"
+        } else {
+            "it no longer exists"
+        };
+        format!(
+            "This run resumes an earlier session in a fresh checkout. The earlier run's \
+             edits are not in this checkout: they were made in {path}, and {state}.\n\n{task}"
+        )
+    }
+}
+
+/// The source's old checkout, when line 0 names one. `None` under
+/// `--shared-tree`, where the source ran in the repo itself and its edits are
+/// seeded into the continuation as uncommitted changes.
+pub fn old_worktree(run_id: &str, start: &Value) -> Option<OldWorktree> {
+    let path = PathBuf::from(
+        start["worktree"]["path"]
+            .as_str()
+            .filter(|p| !p.is_empty())?,
+    );
+    let mut old = OldWorktree {
+        path,
+        counts: None,
+        unread: None,
+    };
+    if old.exists() {
+        match count_files(run_id, &old.path, start) {
+            Ok(counts) => old.counts = Some(counts),
+            Err(err) => old.unread = Some(format!("{err:#}")),
+        }
+    }
+    Some(old)
+}
+
+/// Counts through [`crate::worktree::CheckoutGit`], the binding every host git
+/// on a checkout a model wrote into goes through, so git never trusts the
+/// checkout's own `.git` file. Binding it sweeps the private directory and
+/// rebuilds the index from `HEAD`, as `hydra reap` does. Files on disk are not
+/// touched.
+fn count_files(run_id: &str, path: &Path, start: &Value) -> Result<Counts> {
+    let checkout = crate::worktree::CheckoutGit::for_run(run_id, path, Some(start))?;
+    let entries = |text: String| text.split('\0').filter(|e| !e.is_empty()).count();
+    let uncommitted = entries(crate::worktree::git(
+        &checkout,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--no-renames",
+        ],
+    )?);
+    let ignored = entries(crate::worktree::git(
+        &checkout,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?);
+    Ok(Counts {
+        uncommitted,
+        ignored,
     })
 }
 

@@ -3,7 +3,10 @@
 //! Builds the argv each provider would get and composes `run_start` the way
 //! `tests/spawn.rs` does for gates: synthetic records, no binary on the wire.
 
-use std::path::PathBuf;
+#[path = "common/git.rs"]
+mod fixture_git;
+
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -486,4 +489,115 @@ fn a_resumed_child_of_a_read_only_parent_asking_for_permissive_is_refused() {
             .unwrap()
             .is_none()
     );
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = fixture_git::command()
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Line 0 of a run that had a worktree at `path`, a checkout of `repo`.
+fn start_with_worktree(repo: &Path, path: &Path) -> Value {
+    json!({
+        "worktree": { "path": path.to_str().unwrap(), "branch": "hydra/x", "base_tree": null },
+        "scopes": { "parent_git_dir": repo.join(".git").to_str().unwrap() },
+    })
+}
+
+#[test]
+fn a_resume_names_the_old_worktree_and_counts_what_it_holds() {
+    // Build ticket 424. On 2026-11-13 a resumed run came back remembering its
+    // edits, in a fresh worktree that did not have them, and nothing said so.
+    let (_layout, root) = layout();
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "master"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "t"]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    std::fs::write(repo.join(".gitignore"), "out/\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "seed"]);
+
+    let old = root.join("worktrees").join("01a1dae3-old");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "hydra/old",
+            old.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(old.join("a.txt"), "two\n").unwrap();
+    std::fs::write(old.join("b.txt"), "new\n").unwrap();
+    std::fs::create_dir_all(old.join("out")).unwrap();
+    for name in ["w1.bin", "w2.bin", "w3.bin"] {
+        std::fs::write(old.join("out").join(name), "weights").unwrap();
+    }
+
+    let start = start_with_worktree(&repo, &old);
+    let found = hydra::resume::old_worktree("01a1dae3-old", &start).unwrap();
+    assert_eq!(found.path, old);
+    assert!(found.exists());
+    assert_eq!(
+        found.counts,
+        Some(hydra::resume::Counts {
+            uncommitted: 2,
+            ignored: 3
+        }),
+        "{:?}",
+        found.unread
+    );
+
+    let message = found.message("01a1dae3-old");
+    assert!(message.contains(old.to_str().unwrap()), "{message}");
+    assert!(message.contains("still exists"), "{message}");
+    assert!(
+        message.contains("2 uncommitted and 3 ignored file(s)"),
+        "{message}"
+    );
+
+    let task = found.task(hydra::resume::DEFAULT_TASK);
+    assert!(task.contains("edits are not in this checkout"), "{task}");
+    assert!(task.contains(old.to_str().unwrap()), "{task}");
+    assert!(task.ends_with(hydra::resume::DEFAULT_TASK), "{task}");
+    // The files on disk are what the counts read, and binding the checkout to
+    // count them left them as they were.
+    assert_eq!(std::fs::read_to_string(old.join("a.txt")).unwrap(), "two\n");
+}
+
+#[test]
+fn a_resume_of_a_reaped_run_says_its_worktree_is_gone() {
+    let (_layout, root) = layout();
+    let repo = root.join("repo");
+    let gone = root.join("worktrees").join("01a1dae3-gone");
+    let start = start_with_worktree(&repo, &gone);
+    let found = hydra::resume::old_worktree("01a1dae3-gone", &start).unwrap();
+    assert!(!found.exists());
+    assert_eq!(found.counts, None);
+    let message = found.message("01a1dae3-gone");
+    assert!(message.contains("no longer exists"), "{message}");
+    assert!(message.contains(gone.to_str().unwrap()), "{message}");
+    let task = found.task("go on");
+    assert!(task.contains("edits are not in this checkout"), "{task}");
+    assert!(task.contains("it no longer exists"), "{task}");
+}
+
+#[test]
+fn a_shared_tree_resume_carries_no_note() {
+    // Under `--shared-tree` the source edited the repo itself, and the resume
+    // seeds those edits into its own worktree, so there is nothing to point at.
+    assert!(hydra::resume::old_worktree("01a1dae3-shared", &json!({ "worktree": null })).is_none());
 }
