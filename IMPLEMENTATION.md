@@ -436,6 +436,7 @@ hydra status [<run-id>]
 hydra logs <run-id> [--follow]
 hydra stop <run-id> | --all | --session <run-id>
 hydra reap [<run-id>] [--delete-branch]
+hydra reap --temp-folders [--delete]
 hydra prune [<run-id>...] [--delete] [--dry-run]
 hydra curate [--model <id>] [--timeout <dur>] [--dry-run]
 hydra show <run-id> [--events] [--verdict]
@@ -569,6 +570,29 @@ harness spec 7.5 already ruled out enforcing that with the gate: the binary is r
 through `shell`, so any rule against it is an argv match with the pattern floor's failure
 mode. What holds it here is that nothing in `src/` calls `reap::reap` or `prune::prune`
 except `main`.
+
+**The `hydra-spawn-*` folders in the temp directory came from the test suite, build ticket
+420.** No run writes one: a run's spawn directory is `<root>/spawn/<run-id>`, and reap already
+removes it. `tests/spawn.rs` roots each test's layout at `$TMPDIR/hydra-spawn-<pid>-<n>` and
+removed none of them, about forty per suite run, most under 500 KB. The large ones came from
+the control half of `hydra_root_is_refused_from_inside_a_seatbelt`, which ran `hydra run
+--provider claude` from the crate's own checkout with `HYDRA_ROOT` inside the folder. That
+launched a real run under `standard`, whose record reports `total_cost_usd` 0.40 on Fable, registered its worktree and a `hydra/<run-id>` branch with the checkout's git,
+and cloned the parent's `target/` into it. A clone shares blocks until either side rewrites
+them, so a folder grew toward the size of `target/` as the parent rebuilt: 1.9 GB in the one
+left on 2026-11-14. The 20 GB folders the ticket saw were gone by then, so that they held the
+same thing is likely and not measured. On 2026-11-14 `git worktree list` in the checkout
+named 112 worktrees under `hydra-spawn-*/moved-root/`, most of them prunable, so each was
+one such launch. Each test now holds its root in a guard
+that removes it when the test ends, passed or panicked, and
+`a_finished_test_leaves_no_spawn_folder_whether_it_passed_or_panicked` checks both. The
+control launch now runs from the scratch root against a non-ASCII `HYDRA_ROOT`, so it stops at
+the data-root check, writes nothing and launches nothing. The seatbelt check comes first, so
+the first half still meets it. `hydra reap --temp-folders` lists each folder with its
+allocated size and what still uses it: the process named in it, a live run recorded under it
+or one level down, or a process with its cwd or an open file inside. It reaps nothing else.
+With `--delete` it removes the folders nothing uses, checking each again first. The other
+tests that root a layout in the temp directory still leave theirs.
 
 **Rung one ran against the real corpus for the first time on 2026-09-10**, run
 `01a08d66-76fd-7e10-b4f7-ae106d2dcfac`, sonnet under `curate`, 4.69M tokens, outcome

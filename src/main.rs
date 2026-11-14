@@ -102,8 +102,38 @@ fn main() -> Result<()> {
             }
         }
         Command::Reap {
+            temp_folders: true,
+            delete,
+            ..
+        } => {
+            let folders = hydra::reap::temp_folders(&std::env::temp_dir())?;
+            print!("{}", hydra::reap::temp_folder_report(&folders));
+            if delete {
+                let removed = hydra::reap::remove_temp_folders(&folders);
+                let mut failed = 0;
+                for item in &removed {
+                    match item {
+                        hydra::reap::TempRemoval::Removed(path) => {
+                            println!("removed {}", path.display());
+                        }
+                        hydra::reap::TempRemoval::Failed { path, why } => {
+                            failed += 1;
+                            println!("failed {}: {why}", path.display());
+                        }
+                    }
+                }
+                if failed > 0 {
+                    anyhow::bail!(
+                        "{failed} of {} folder(s) could not be removed",
+                        removed.len()
+                    );
+                }
+            }
+        }
+        Command::Reap {
             run_id,
             delete_branch,
+            ..
         } => {
             let layout = Layout::discover()?;
             // The launch grace period, the same one `hydra status` reports

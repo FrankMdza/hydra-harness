@@ -23,16 +23,47 @@ use hydra::run::{refuse_foreign_checkout, write_spawn_config};
 mod corpus;
 use corpus::{canonical_subpath, refused, seatbelt_exec_or_skip, under_seatbelt};
 
+/// A temp directory removed when the test ends, passed or failed. Build ticket
+/// 420: before it, every test here left its root behind, about forty folders
+/// per suite run, and one of them held a run's worktree with a clone of
+/// `target/`.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(path: PathBuf) -> Self {
+        let _ = std::fs::remove_dir_all(&path);
+        Self(path)
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A layout per test, because the suite runs in parallel.
-fn layout() -> (Layout, PathBuf) {
+fn layout() -> (Layout, Scratch) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = std::env::temp_dir().join(format!(
+    let root = Scratch::new(std::env::temp_dir().join(format!(
         "hydra-spawn-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&root);
-    let layout = Layout::at(&root);
+    )));
+    let layout = Layout::at(&*root);
     layout.ensure().unwrap();
     (layout, root)
 }
@@ -72,10 +103,9 @@ fn a_layout_rooted_under_a_non_ascii_name_is_refused_before_writing() {
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
     for (label, segment) in [("ascii control", "Hydra"), ("non-ascii root", "Café")] {
-        let root = std::env::temp_dir().join(segment).join(&suffix);
-        let _ = std::fs::remove_dir_all(&root);
+        let root = Scratch::new(std::env::temp_dir().join(segment).join(&suffix));
         std::fs::create_dir_all(&root).unwrap();
-        let layout = Layout::at(&root);
+        let layout = Layout::at(&*root);
         let checkout = hydra::paths::hydra_home();
         let result = refuse_non_ascii_roots(&layout, &checkout);
         if label == "ascii control" {
@@ -104,13 +134,12 @@ fn a_layout_rooted_under_a_non_ascii_name_is_refused_before_writing() {
 #[test]
 fn a_launch_from_a_foreign_checkout_is_refused_before_writing() {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = std::env::temp_dir().join(format!(
+    let root = Scratch::new(std::env::temp_dir().join(format!(
         "hydra-spawn-foreign-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&root);
-    let layout = Layout::at(&root);
+    )));
+    let layout = Layout::at(&*root);
     let checkout = root.join("checkout");
     std::fs::create_dir_all(&checkout).unwrap();
     let err = refuse_foreign_checkout(&layout, &checkout, false).unwrap_err();
@@ -1948,7 +1977,9 @@ fn hydra_root_is_refused_from_inside_a_seatbelt() {
     let (_layout, root) = layout();
     let profile = root.join("min.sb");
     std::fs::write(&profile, "(version 1)\n(allow default)\n").unwrap();
-    let moved = root.join("moved-root");
+    // Not ASCII, so the control half below stops at the data-root check. The
+    // seatbelt check comes first, so the first half still meets it.
+    let moved = root.join("moved-Café");
     let out = std::process::Command::new("/usr/bin/sandbox-exec")
         .arg("-f")
         .arg(&profile)
@@ -1975,8 +2006,13 @@ fn hydra_root_is_refused_from_inside_a_seatbelt() {
 
     // The same launch outside a seatbelt gets past that check and fails on
     // something later, which is the control: the refusal above is the
-    // seatbelt's and not the variable's.
+    // seatbelt's and not the variable's. Build ticket 420: "later" used to be
+    // nothing, and from the crate's own checkout this launched a real `claude`
+    // run whose worktree cloned `target/` into this folder, up to 20 GB, and was
+    // registered with the checkout's git. It now stops at the non-ASCII root,
+    // and runs from the scratch root so no repository is in reach either way.
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_hydra"))
+        .current_dir(&*root)
         .args([
             "run",
             "--provider",
@@ -1990,7 +2026,10 @@ fn hydra_root_is_refused_from_inside_a_seatbelt() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "the control launched: {stderr}");
     assert!(!stderr.contains("inside the seatbelt"), "{stderr}");
+    assert!(stderr.contains("data root"), "{stderr}");
+    assert!(!moved.exists(), "the control wrote under the moved root");
 }
 
 #[test]
@@ -2062,4 +2101,28 @@ fn the_seatbelt_denies_a_write_to_the_approval_store() {
     assert!(pending.exists(), "the pending request moved");
     let out = under_seatbelt(&profile, &format!("cat '{store}/r2.pending.json'"));
     assert!(refused(&out), "a read of the approval store: {out}");
+}
+
+#[test]
+fn a_finished_test_leaves_no_spawn_folder_whether_it_passed_or_panicked() {
+    // Build ticket 420. The roots here were left in the temp directory, 1,037 of
+    // them on 2026-11-12. This drives the guard every test above holds, through
+    // both ways a test ends.
+    let (passed, root) = layout();
+    let path = root.to_path_buf();
+    std::fs::write(passed.runs().join("x.jsonl"), "{}\n").unwrap();
+    assert!(path.is_dir());
+    drop(root);
+    assert!(!path.exists(), "a passing test left {}", path.display());
+
+    let path = std::panic::catch_unwind(|| {
+        let (layout, root) = layout();
+        std::fs::create_dir_all(layout.worktrees().join("run").join("target")).unwrap();
+        let path = root.to_path_buf();
+        std::panic::panic_any(path);
+    })
+    .unwrap_err()
+    .downcast::<PathBuf>()
+    .unwrap();
+    assert!(!path.exists(), "a failing test left {}", path.display());
 }

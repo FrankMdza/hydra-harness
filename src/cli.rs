@@ -185,6 +185,16 @@ pub enum Command {
         /// a branch holding commits survives the reap.
         #[arg(long)]
         delete_branch: bool,
+
+        /// List the `hydra-spawn-*` folders in the temp directory, with sizes and
+        /// what still uses each, and reap nothing else. The test suite makes
+        /// them, not a run. Build ticket 420.
+        #[arg(long, conflicts_with_all = ["run_id", "delete_branch"])]
+        temp_folders: bool,
+
+        /// With `--temp-folders`, remove the folders nothing uses.
+        #[arg(long, requires = "temp_folders")]
+        delete: bool,
     },
 
     /// Stop a live run: SIGTERM to its process group, SIGKILL after 10 s.

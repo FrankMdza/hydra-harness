@@ -992,3 +992,237 @@ pub fn failures(reaped: &[Reaped]) -> usize {
         .filter(|item| matches!(item, Reaped::Failed { .. }))
         .count()
 }
+
+/// A `hydra-spawn-*` folder in the temp directory, build ticket 420.
+///
+/// No run writes one. `tests/spawn.rs` roots each test's layout at
+/// `$TMPDIR/hydra-spawn-<pid>-<n>`, and until that ticket nothing removed it.
+/// One test launched a real run from inside the folder, whose worktree cloned
+/// the parent's `target/`, so a folder could reach 20 GB.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TempFolder {
+    pub path: PathBuf,
+    /// Allocated bytes, as `du` counts them. A cloned `target/` shares its
+    /// blocks with the parent's until either side rewrites them, so the sum can
+    /// overstate what a removal frees.
+    pub bytes: u64,
+    /// Why the folder is still in use, or `None` when nothing owns it.
+    pub owner: Option<String>,
+}
+
+/// The temp folder's `hydra-spawn-*` entries, each with its size and owner.
+///
+/// A folder is owned while the process named in it is alive, while a live run
+/// is recorded under it or one directory down, or while any process has its cwd
+/// or an open file inside it. Reads only.
+pub fn temp_folders(temp: &Path) -> Result<Vec<TempFolder>> {
+    let entries = match std::fs::read_dir(temp) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err.into()),
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("hydra-spawn-")
+        })
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    let mut folders = Vec::with_capacity(paths.len());
+    for path in paths {
+        let owner = temp_folder_owner(&path)?;
+        folders.push(TempFolder {
+            bytes: allocated_bytes(&path),
+            owner,
+            path,
+        });
+    }
+    Ok(folders)
+}
+
+fn temp_folder_owner(path: &Path) -> Result<Option<String>> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if let Some(pid) = temp_folder_pid(&name)
+        && crate::procinfo::start_time(pid)?.is_some()
+    {
+        return Ok(Some(format!("process {pid} is alive")));
+    }
+    let mut roots = vec![path.to_path_buf()];
+    if let Ok(entries) = std::fs::read_dir(path) {
+        roots.extend(
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path()),
+        );
+    }
+    for root in &roots {
+        if let Some(view) = crate::live::scan(&Layout::at(root))?
+            .into_iter()
+            .find(|view| view.state == State::Live)
+        {
+            return Ok(Some(format!("run {} is live", view.run_id)));
+        }
+    }
+    if let Some(holder) = crate::procinfo::holders(&[path])?.first() {
+        return Ok(Some(format!(
+            "process {} ({}) is using it",
+            holder.pid, holder.command
+        )));
+    }
+    Ok(None)
+}
+
+/// The pid in `hydra-spawn-<pid>-<n>` or `hydra-spawn-<label>-<pid>-<n>`: the
+/// second number from the end.
+fn temp_folder_pid(name: &str) -> Option<u32> {
+    let mut parts = name.rsplit('-');
+    parts.next()?.parse::<u64>().ok()?;
+    parts.next()?.parse().ok()
+}
+
+/// Allocated bytes under `path`, symlinks not followed.
+fn allocated_bytes(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    let mut total = meta.blocks() * 512;
+    if meta.is_dir()
+        && let Ok(entries) = std::fs::read_dir(path)
+    {
+        for entry in entries.flatten() {
+            total += allocated_bytes(&entry.path());
+        }
+    }
+    total
+}
+
+/// What became of one temp folder under `--delete`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TempRemoval {
+    Removed(PathBuf),
+    Failed { path: PathBuf, why: String },
+}
+
+/// Removes every folder in `folders` that nothing owns. A folder owned when it
+/// was listed is left, and so is one that became owned since.
+pub fn remove_temp_folders(folders: &[TempFolder]) -> Vec<TempRemoval> {
+    let mut out = Vec::new();
+    for folder in folders.iter().filter(|f| f.owner.is_none()) {
+        match temp_folder_owner(&folder.path) {
+            Ok(None) => {}
+            Ok(Some(_)) => continue,
+            Err(err) => {
+                out.push(TempRemoval::Failed {
+                    path: folder.path.clone(),
+                    why: format!("{err:#}"),
+                });
+                continue;
+            }
+        }
+        match std::fs::remove_dir_all(&folder.path) {
+            Ok(()) => out.push(TempRemoval::Removed(folder.path.clone())),
+            Err(err) => out.push(TempRemoval::Failed {
+                path: folder.path.clone(),
+                why: err.to_string(),
+            }),
+        }
+    }
+    out
+}
+
+/// One line per folder, then a total of what nothing owns.
+pub fn temp_folder_report(folders: &[TempFolder]) -> String {
+    if folders.is_empty() {
+        return "no hydra-spawn folders in the temp directory\n".to_string();
+    }
+    let mut out = String::new();
+    let mut free = (0usize, 0u64);
+    for folder in folders {
+        let size = human_bytes(folder.bytes);
+        match &folder.owner {
+            Some(why) => out.push_str(&format!(
+                "{size:>9}  {}  in use: {why}\n",
+                folder.path.display()
+            )),
+            None => {
+                free.0 += 1;
+                free.1 += folder.bytes;
+                out.push_str(&format!("{size:>9}  {}\n", folder.path.display()));
+            }
+        }
+    }
+    out.push_str(&format!(
+        "{} folder(s) nothing owns, {}; pass --delete to remove them\n",
+        free.0,
+        human_bytes(free.1)
+    ));
+    out
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pid_is_the_second_number_from_the_end() {
+        assert_eq!(temp_folder_pid("hydra-spawn-54251-0"), Some(54251));
+        assert_eq!(temp_folder_pid("hydra-spawn-foreign-812-3"), Some(812));
+        assert_eq!(temp_folder_pid("hydra-spawn-x"), None);
+        assert_eq!(temp_folder_pid("hydra-spawn-foreign-3"), None);
+    }
+
+    #[test]
+    fn a_folder_lists_with_its_owner_and_only_an_unowned_one_is_removed() {
+        let temp = std::env::temp_dir().join(format!("hydra-reap-temp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        // Ours: this process is alive. The other names a pid no process holds.
+        let ours = temp.join(format!("hydra-spawn-{}-0", std::process::id()));
+        let orphan = temp.join(format!("hydra-spawn-{}-0", 99_999_999u32));
+        let unrelated = temp.join("hydra-panels-1-0");
+        for dir in [&ours, &orphan, &unrelated] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("f"), vec![0u8; 8192]).unwrap();
+        }
+
+        let listed = temp_folders(&temp).unwrap();
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        let by = |p: &Path| listed.iter().find(|f| f.path == p).unwrap().clone();
+        assert!(by(&ours).owner.is_some());
+        assert_eq!(by(&orphan).owner, None);
+        assert!(by(&orphan).bytes >= 8192);
+        // Listing removed nothing.
+        assert!(ours.exists() && orphan.exists());
+
+        let removed = remove_temp_folders(&listed);
+        assert_eq!(removed, vec![TempRemoval::Removed(orphan.clone())]);
+        assert!(ours.exists());
+        assert!(!orphan.exists());
+        assert!(unrelated.exists());
+        std::fs::remove_dir_all(&temp).unwrap();
+    }
+}
