@@ -565,3 +565,57 @@ fn doctor_runs_the_gate_python_and_reports_present_missing_or_broken() {
     );
     assert!(!out.status.success(), "{stdout}");
 }
+
+#[test]
+fn doctor_prints_what_a_launch_would_record_of_the_binaries_it_ran() {
+    // Build ticket 459. A stub `claude` behind a link stands in for the real
+    // one, so the hash is of bytes this test wrote and no provider runs. The
+    // other three are not on this PATH and print no hash line.
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::new("doctor-provenance");
+    let layout = sandbox.layout();
+    let bin = layout.root().join("bin");
+    let versions = layout.root().join("versions");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&versions).unwrap();
+    let script = b"#!/bin/sh\necho '9.9.9 (stub)'\n";
+    let real = versions.join("9.9.9");
+    std::fs::write(&real, script).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&real, bin.join("claude")).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_hydra"))
+        .arg("doctor")
+        .env("HYDRA_ROOT", layout.root())
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let sha: String = Sha256::digest(script)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let line = format!(
+        "claude sha256 {sha} {}\n",
+        real.canonicalize().unwrap().display()
+    );
+    assert!(stdout.contains(&line), "missing {line}: {stdout}");
+    for binary in ["cursor-agent", "agy", "codex"] {
+        assert!(
+            !stdout.contains(&format!("{binary} sha256")),
+            "{binary} is not on this PATH: {stdout}"
+        );
+    }
+    let commit = format!("hydra_git_sha {}\n", hydra::provenance::hydra_git_sha());
+    assert!(stdout.contains(&commit), "{stdout}");
+    let sandbox_line = stdout
+        .lines()
+        .find(|line| line.starts_with("sandbox_version "))
+        .unwrap_or_else(|| panic!("no sandbox_version line: {stdout}"));
+    if let Some(version) = hydra::provenance::sandbox_version()
+        && hydra::sandbox::wraps_launches()
+    {
+        assert_eq!(sandbox_line, format!("sandbox_version {version}"));
+    }
+}

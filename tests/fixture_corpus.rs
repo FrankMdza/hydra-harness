@@ -465,6 +465,25 @@ fn fixtures() -> Vec<Fixture> {
         .closed(),
     });
 
+    // Build ticket 459: a wrapped run whose line 0 names the bytes that ran,
+    // Hydra's commit, the provider binary's hash and the seatbelt's OS build.
+    // [`finish`] puts the three fields on, with the stub host and the
+    // seatbelt sha every hosted fixture carries; the stream is fixture 3's.
+    let id = fixture_id(PROVENANCED);
+    out.push(claude(
+        Record::shaped(Shape {
+            run_id: &id,
+            policy: Some("standard"),
+            policy_sha: Some(&sha),
+            worktree: Some(&layout.worktree(&id)),
+            ..Shape::default()
+        })
+        .init(&["Bash", "Read"])
+        .assistant(json!([{"type": "text", "text": "pong"}]))
+        .result(usage_frame())
+        .closed(),
+    ));
+
     // A `hydra evolve` pass: contract 5.5's two lines, no provider.
     let id = fixture_id(10);
     out.push(Fixture {
@@ -511,6 +530,12 @@ fn finish(fixture: &Fixture) -> String {
             start["sandbox_kind"] = json!("seatbelt");
         }
     }
+    if fixture_id(PROVENANCED) == run_id {
+        let start = &mut lines[0]["hydra"];
+        start["hydra_git_sha"] = json!(FIXTURE_GIT_SHA);
+        start["provider_bin_sha256"] = json!(FIXTURE_BIN_SHA);
+        start["sandbox_version"] = json!(FIXTURE_SANDBOX_VERSION);
+    }
     lines.iter().map(|line| format!("{line}\n")).collect()
 }
 
@@ -520,11 +545,21 @@ fn finish(fixture: &Fixture) -> String {
 /// is the one stream-gated fixture, whose Write denial the outcome, normalize
 /// and cockpit tests rely on replaying. A hosted fixture has to be one with
 /// nothing to replay.
-const HOSTED: &[u32] = &[6, 7, 8, 9, 10];
+/// Build 459's provenance fixture is one too, because the readers expect a
+/// sandbox kind only beside a host.
+const HOSTED: &[u32] = &[6, 7, 8, 9, 10, PROVENANCED];
 
 /// The `machine` every hosted fixture names. Never this machine's: these files
 /// go public.
 const STUB_HOST: &str = "stub-host";
+
+/// The fixture that carries build ticket 459's three provenance fields, and
+/// their values. None is this machine's: the commit and the hash are made up,
+/// and the version is one macOS build, not a measurement of where it runs.
+const PROVENANCED: u32 = 459;
+const FIXTURE_GIT_SHA: &str = "4594594594594594594594594594594594594594-dirty";
+const FIXTURE_BIN_SHA: &str = "6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c";
+const FIXTURE_SANDBOX_VERSION: &str = "macOS 26.2 (25C56)";
 
 const FIXTURE_SANDBOX_SHA: &str =
     "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b";
@@ -575,6 +610,26 @@ fn one_fixture_per_provider_names_a_stub_host_and_never_this_one() {
             "no hosted fixture under {prefix}: {hosted:?}"
         );
     }
+}
+
+#[test]
+fn one_fixture_carries_the_three_provenance_fields() {
+    let carrying: Vec<_> = fixture_corpus()
+        .into_iter()
+        .filter(|path| {
+            let text = std::fs::read_to_string(path).unwrap();
+            let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+            first["hydra"].get("hydra_git_sha").is_some()
+        })
+        .collect();
+    assert_eq!(carrying.len(), 1, "{carrying:?}");
+    let text = std::fs::read_to_string(&carrying[0]).unwrap();
+    let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let start = &first["hydra"];
+    assert_eq!(start["hydra_git_sha"], FIXTURE_GIT_SHA);
+    assert_eq!(start["provider_bin_sha256"], FIXTURE_BIN_SHA);
+    assert_eq!(start["sandbox_version"], FIXTURE_SANDBOX_VERSION);
+    assert_eq!(start["sandbox_kind"], "seatbelt");
 }
 
 #[test]

@@ -1709,12 +1709,15 @@ fn every_provider_reads_sandbox_kind_back_beside_the_sandbox_it_was_written_with
         providers.push(first["provider"].as_str().unwrap().to_string());
     }
     providers.sort();
+    // Build 459 added a second hosted `claude` fixture, the one carrying the
+    // provenance fields, so the list is deduplicated before it is compared.
+    providers.dedup();
     assert_eq!(providers, ["agy", "claude", "codex", "cursor-agent"]);
     assert_eq!(
         hydra::walk::hosts_of(&common::fixture_corpus())
             .into_iter()
             .collect::<Vec<_>>(),
-        [("stub-host macos/aarch64".to_string(), 5)]
+        [("stub-host macos/aarch64".to_string(), 6)]
     );
 }
 

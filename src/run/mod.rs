@@ -193,6 +193,7 @@ struct MachineReady {
     reserved: ReservedRun,
     child_env: ChildEnv,
     provider_version: String,
+    provider_bin_sha256: Option<String>,
     hydra_env: std::collections::BTreeMap<String, String>,
 }
 
@@ -217,6 +218,7 @@ struct LineZeroParts<'a, 's> {
     policies: &'a crate::policy::PolicySet,
     task: &'a str,
     provider_version: &'a str,
+    provider_bin_sha256: Option<&'a str>,
     cwd: &'a std::path::Path,
     worktree_ref: Option<&'a WorktreeRef>,
     env_allowlist: Vec<String>,
@@ -370,6 +372,10 @@ fn prepare_machine(
         preflight.repo.as_deref(),
     )?;
     let provider_version = request.provider.version()?;
+    // Asked beside the version, on the PATH the child gets, so every line 0
+    // that carries the one carries the other. Unreadable is absent rather than
+    // a refusal: the hash describes the launch and does not gate it.
+    let provider_bin_sha256 = crate::provenance::provider_bin_sha256(request.provider, &child_env);
     // Both providers that read their hook config out of the worktree get the same
     // check against their own two files.
     match request.provider {
@@ -396,6 +402,7 @@ fn prepare_machine(
         reserved,
         child_env,
         provider_version,
+        provider_bin_sha256,
         hydra_env,
     })
 }
@@ -495,6 +502,7 @@ impl PostWorktree {
             policies: &machine.preflight.policies,
             task: &machine.preflight.task,
             provider_version: &machine.provider_version,
+            provider_bin_sha256: machine.provider_bin_sha256.as_deref(),
             cwd: &worktree.cwd,
             worktree_ref: worktree.worktree_ref.as_ref(),
             env_allowlist: machine.child_env.names(),
@@ -624,6 +632,7 @@ fn compose_line_zero(
             task: parts.task,
             policy_sha: parts.policies.sha(),
             provider_version: Some(parts.provider_version),
+            provider_bin_sha256: parts.provider_bin_sha256.map(str::to_string),
             cwd: parts.cwd,
             worktree: parts.worktree_ref.cloned(),
             env_allowlist: Some(parts.env_allowlist.clone()),

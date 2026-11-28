@@ -19,10 +19,25 @@ pub struct RunStart {
     pub kind: &'static str,
     pub schema_version: u32,
     pub hydra_version: String,
+    /// The commit the binary was built from, `-dirty` appended when a file that
+    /// compiles into it differed, or `unknown` for a build outside a git
+    /// checkout, build ticket 459. `hydra_version` is `Cargo.toml`'s version,
+    /// which stood still across hundreds of commits, so this is what ties a
+    /// record to the code that wrote it. Absent on a record written before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hydra_git_sha: Option<String>,
     /// `run`, `evolve`, `resume` or `curate`. This slice mints only `run`.
     pub command: String,
     pub launch_mode: Option<String>,
     pub provider_version: Option<String>,
+    /// The sha256 of the provider binary the launch execs, links resolved,
+    /// build ticket 459. `provider_version` is what the binary says about
+    /// itself, and a self-updated binary can say the old string until it
+    /// restarts. Absent where no binary was asked, which is a refused spawn
+    /// before the probe and a harness run, where it could not be read, and on
+    /// a record written before the field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_bin_sha256: Option<String>,
     /// Sometimes late and sometimes absent. On `claude` it lands on the `system`
     /// init frame, so a reader takes it from `raw` rather than from here.
     pub provider_session_id: Option<String>,
@@ -58,6 +73,12 @@ pub struct RunStart {
     /// without a reader mistaking an older record for an unsandboxed one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sandbox_kind: Option<&'static str>,
+    /// The version of the wrapper `sandbox_kind` names, build ticket 459:
+    /// `bwrap --version` on Linux, the OS product version and build on macOS,
+    /// where the seatbelt is the system's. Present only beside `sandbox_kind`,
+    /// and absent where the version could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox_version: Option<String>,
     /// The machine that wrote the record, build ticket 316. `policy_sha` and
     /// `base_tree` name content, so two machines at one commit write the same
     /// bytes in both, and only this says which one ran. Absent on a record

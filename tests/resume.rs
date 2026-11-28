@@ -205,6 +205,7 @@ fn run_start_on_a_resume_carries_command_and_resumed_from() {
             task: hydra::resume::DEFAULT_TASK,
             policy_sha: policies.sha(),
             provider_version: Some("stub"),
+            provider_bin_sha256: None,
             cwd: std::path::Path::new("/tmp"),
             worktree: None,
             env_allowlist: None,

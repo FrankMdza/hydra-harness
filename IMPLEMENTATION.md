@@ -2740,6 +2740,33 @@ record(s)` line per host before its count, and `hydra show --events` prints the 
 separation and Rungs' mixed-host refusal as described above; a Linux writer's kind
 is `"bubblewrap"`, written since build ticket 318. Every record on this machine before 2026-10-15 has neither.
 
+**Since build ticket 459 line 0 names the bytes that ran, not only what they call themselves.**
+`hydra_version` is still `CARGO_PKG_VERSION`, and `provider_version` is still the provider's
+`--version` line. Beside them, three additive fields under contract 15. `hydra_git_sha` is the
+commit `build.rs` read with `git rev-parse HEAD` when the binary was built, with `-dirty` appended
+when `git status` showed a change under `src`, `crates`, `build.rs`, `Cargo.toml` or `Cargo.lock`,
+and `unknown` when there was no git or no checkout. A change elsewhere, a ticket or a policy file,
+does not mark the build dirty, because it does not change the binary. The script reruns when HEAD,
+the ref HEAD names, `packed-refs`, the index or one of those inputs changes, and an idle `cargo build`
+stays fresh. Every line 0 carries it, the `evolve` pass included. `provider_bin_sha256` is the
+sha256 of the provider binary found on the child's `PATH`, links resolved, hashed once per path,
+mtime and size in a process by `provenance::binary_sha256`. It rides wherever `provider_version`
+does, so a refused spawn before the probe and a harness pass leave it absent, and an unreadable
+binary leaves it absent rather than refusing the launch. `sandbox_version` sits beside
+`sandbox_kind` and nowhere else: `bwrap --version` on Linux, and on macOS, where the seatbelt is the
+system's, the product name, version and build from `SystemVersion.plist`, `macOS 26.2 (25C56)` on
+this Mac. The validator accepts a 40 or 64 digit commit with an optional `-dirty`, or `unknown`, a
+hex sha256 for the binary, and a string for the version, and rejects a null in any of the three and a
+version beside no kind. `hydra show --events` prints all three because the `run_start` body is
+verbatim, and `hydra doctor` prints `hydra_git_sha`, one `<binary> sha256 <hash> <path>` line per
+provider on `PATH` and `sandbox_version`. Two of the four hashes name a launcher rather than the
+program, measured on this Mac on 2026-11-28. `codex` resolved to `@openai/codex/bin/codex.js`, a
+Node script that spawns the native binary, and `cursor-agent` to a bash script inside
+`versions/2026.11.22-e9042b2/` that starts the bundled `index.js`. Either hash can stay the same
+across two releases whose launcher did not change. `claude` and `agy` resolve to Mach-O binaries,
+and their hashes name what ran. Hashing the 384 MB `claude` binary took about 0.2 s of a `hydra doctor` run.
+Every record before 2026-11-28 has none of the three.
+
 `ReplaySpawn::cannot_back` is the one door all seven call sites in the three normalizers go
 through, so the adapters cannot drift apart on which question they ask, which is one axis of
 build ticket 55 closed. It names every reason rather than the first: a record can lack the

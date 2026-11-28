@@ -72,6 +72,7 @@ pub fn record_unlaunched(
             task,
             policy_sha,
             provider_version: None,
+            provider_bin_sha256: None,
             cwd: &cwd,
             worktree: None,
             env_allowlist: None,
@@ -239,6 +240,9 @@ pub struct RunStartRequest<'a> {
     pub policy_sha: &'a str,
     // `None` on a refused spawn, where no binary was asked (contract 8.3).
     pub provider_version: Option<&'a str>,
+    // `None` wherever `provider_version` is, and where the binary on the
+    // child's PATH could not be read, build ticket 459.
+    pub provider_bin_sha256: Option<String>,
     pub cwd: &'a std::path::Path,
     pub worktree: Option<WorktreeRef>,
     // `None` on a refused spawn, where no child environment was built. Absent
@@ -268,6 +272,7 @@ pub fn run_start(request: &Request, start: RunStartRequest<'_>) -> RunStart {
         task,
         policy_sha,
         provider_version,
+        provider_bin_sha256,
         cwd,
         worktree,
         env_allowlist,
@@ -282,9 +287,11 @@ pub fn run_start(request: &Request, start: RunStartRequest<'_>) -> RunStart {
         kind: "run_start",
         schema_version: SCHEMA_VERSION,
         hydra_version: env!("CARGO_PKG_VERSION").to_string(),
+        hydra_git_sha: Some(crate::provenance::hydra_git_sha().to_string()),
         command: request.command.clone(),
         launch_mode: Some("recorded".to_string()),
         provider_version: provider_version.map(str::to_string),
+        provider_bin_sha256,
         // Late on every provider. It lands on `claude`'s init frame, and a reader
         // takes it from `raw` rather than expecting a rewrite of line 0.
         provider_session_id: None,
@@ -304,6 +311,11 @@ pub fn run_start(request: &Request, start: RunStartRequest<'_>) -> RunStart {
         gate_sha,
         // The kind follows the sha: seatbelt on macOS, bubblewrap on Linux.
         sandbox_kind: sandbox.as_ref().map(|_| crate::sandbox::kind()),
+        // Beside the kind and nowhere else: a version of a wrapper that did
+        // not wrap the launch says nothing about the run.
+        sandbox_version: sandbox
+            .as_ref()
+            .and_then(|_| crate::provenance::sandbox_version()),
         sandbox,
         host: crate::record::Host::here(),
         scopes,

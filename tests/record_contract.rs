@@ -49,6 +49,9 @@ fn a_run_start() -> RunStart {
         gate_sha: None,
         sandbox: None,
         sandbox_kind: None,
+        sandbox_version: None,
+        hydra_git_sha: None,
+        provider_bin_sha256: None,
         host: None,
         scopes: None,
         cwd: "/Users/USER/hydra/worktrees/x".into(),
@@ -676,6 +679,114 @@ fn a_record_carries_the_paths_its_gate_was_compiled_against() {
         );
     }
     let _ = std::fs::remove_dir_all(&root);
+}
+
+const A_COMMIT: &str = "4a9cff8a052465d3e3d84ed1c0e2cd43250ecc61";
+
+#[test]
+fn the_three_provenance_fields_are_additive() {
+    // Build ticket 459 under contract 15: a record from before the fields and
+    // one carrying them, with the commit clean, dirty or unknown, are all valid
+    // under schema version 1.
+    let kind = format!(r#""sandbox":"{A_SHA}","sandbox_kind":"seatbelt""#);
+    for commit in [
+        A_COMMIT.to_string(),
+        format!("{A_COMMIT}-dirty"),
+        "unknown".into(),
+    ] {
+        let extra = format!(
+            r#""hydra_git_sha":"{commit}","provider_bin_sha256":"{A_SHA}",{kind},"sandbox_version":"macOS 26.2 (25C56)""#
+        );
+        assert_eq!(
+            problems(&start_with(&extra)),
+            Vec::<String>::new(),
+            "{extra}"
+        );
+    }
+    // A harness run fills the commit and nothing else of the three.
+    let extra = format!(r#""hydra_git_sha":"{A_COMMIT}""#);
+    assert_eq!(problems(&start_with(&extra)), Vec::<String>::new());
+    let without = format!("{}\n{}\n", start_line(0), end_line(1));
+    assert_eq!(problems(&without), Vec::<String>::new());
+}
+
+#[test]
+fn the_validator_refuses_a_provenance_field_of_the_wrong_shape() {
+    for (extra, expected) in [
+        (
+            r#""hydra_git_sha":"0.3.0""#.to_string(),
+            "hydra_git_sha is not a commit",
+        ),
+        (
+            r#""hydra_git_sha":null"#.to_string(),
+            "hydra_git_sha is null",
+        ),
+        (
+            format!(r#""hydra_git_sha":"{A_COMMIT}-clean""#),
+            "hydra_git_sha is not a commit",
+        ),
+        (
+            r#""provider_bin_sha256":"abc""#.to_string(),
+            "provider_bin_sha256 is not a hex sha256",
+        ),
+        (
+            r#""provider_bin_sha256":null"#.to_string(),
+            "provider_bin_sha256 is null",
+        ),
+        (
+            format!(r#""sandbox":"{A_SHA}","sandbox_kind":"seatbelt","sandbox_version":7"#),
+            "sandbox_version is not a string",
+        ),
+        (
+            r#""sandbox_version":"macOS 26.2 (25C56)""#.to_string(),
+            "sandbox_version is set and sandbox_kind is absent",
+        ),
+    ] {
+        let found = problems(&start_with(&extra));
+        assert!(
+            found.iter().any(|p| p.contains(expected)),
+            "{extra}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn the_writer_puts_the_provenance_fields_on_line_zero_and_reads_them_back() {
+    // The round trip through the writer, not a hand-spelled line: the struct's
+    // field names are the contract's, and the validator takes what it writes.
+    let path = scratch("with-provenance.jsonl");
+    let _ = std::fs::remove_file(&path);
+    let mut start = a_run_start();
+    start.hydra_git_sha = Some(hydra::provenance::hydra_git_sha().to_string());
+    start.provider_bin_sha256 = Some(A_SHA.into());
+    start.sandbox = Some(A_SHA.into());
+    start.sandbox_kind = Some("seatbelt");
+    start.sandbox_version = Some("macOS 26.2 (25C56)".into());
+    let mut writer = Writer::create(&path, RUN_ID, None, Some("claude"), None).unwrap();
+    writer.hydra_line(&start).unwrap();
+    writer.hydra_line(&RunEnd::streamed(Some(0), None)).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    check(&text, Some(RUN_ID)).assert_ok();
+    let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let body = &first["hydra"];
+    assert_eq!(body["hydra_git_sha"], hydra::provenance::hydra_git_sha());
+    assert_eq!(body["provider_bin_sha256"], A_SHA);
+    assert_eq!(body["sandbox_version"], "macOS 26.2 (25C56)");
+
+    // Absent, not null, when the writer has none of them.
+    let path = scratch("without-provenance.jsonl");
+    let _ = std::fs::remove_file(&path);
+    let mut writer = Writer::create(&path, RUN_ID, None, Some("claude"), None).unwrap();
+    writer.hydra_line(&a_run_start()).unwrap();
+    writer.hydra_line(&RunEnd::streamed(Some(0), None)).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    check(&text, Some(RUN_ID)).assert_ok();
+    for name in ["hydra_git_sha", "provider_bin_sha256", "sandbox_version"] {
+        assert!(
+            !text.lines().next().unwrap().contains(name),
+            "{name}: {text}"
+        );
+    }
 }
 
 #[test]

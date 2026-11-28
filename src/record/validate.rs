@@ -83,6 +83,10 @@ const LATER_RUN_START_FIELDS: &[(&str, Shape, bool)] = &[
     ("gate_sha", Shape::Sha, false),
     ("sandbox", Shape::Sha, true),
     ("sandbox_kind", Shape::Text, false),
+    // Build ticket 459's three.
+    ("hydra_git_sha", Shape::GitStamp, false),
+    ("provider_bin_sha256", Shape::Sha, false),
+    ("sandbox_version", Shape::Text, false),
     ("scopes", Shape::PathMap, false),
     ("env_allowlist", Shape::Names, false),
     ("parent_policy", Shape::Text, false),
@@ -110,8 +114,11 @@ const HOST_LEAVES: &[&str] = &["os", "arch", "machine"];
 enum Shape {
     Bool,
     Text,
-    /// A hex sha256, which is the only string shape this contract pins.
+    /// A hex sha256.
     Sha,
+    /// What `build.rs` stamps: a hex commit with an optional `-dirty`, or
+    /// `unknown` for a build outside a git checkout.
+    GitStamp,
     /// An array of strings.
     Names,
     /// An object whose every value is a string.
@@ -126,6 +133,7 @@ impl Shape {
             Self::Sha => value
                 .as_str()
                 .is_some_and(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())),
+            Self::GitStamp => value.as_str().is_some_and(crate::provenance::is_git_stamp),
             Self::Names => value
                 .as_array()
                 .is_some_and(|names| names.iter().all(Value::is_string)),
@@ -140,6 +148,7 @@ impl Shape {
             Self::Bool => "a boolean",
             Self::Text => "a string",
             Self::Sha => "a hex sha256",
+            Self::GitStamp => "a commit, a commit with -dirty, or unknown",
             Self::Names => "a list of names",
             Self::PathMap => "an object of absolute paths",
         }
@@ -555,6 +564,14 @@ fn check_run_start(body: &serde_json::Map<String, Value>, at: &str, say: &mut im
     if body.contains_key("sandbox_kind") && !body.get("sandbox").is_some_and(Value::is_string) {
         say(format!(
             "{at}: sandbox_kind is set and sandbox holds no sha"
+        ));
+    }
+
+    // Build ticket 459: the version is of the wrapper the kind names, so a
+    // version beside no kind is a version of nothing that wrapped this run.
+    if body.contains_key("sandbox_version") && !body.contains_key("sandbox_kind") {
+        say(format!(
+            "{at}: sandbox_version is set and sandbox_kind is absent"
         ));
     }
 

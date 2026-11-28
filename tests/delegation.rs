@@ -131,6 +131,7 @@ fn refuse(
             task: "the preamble, then the task",
             policy_sha: policies.sha(),
             provider_version: None,
+            provider_bin_sha256: None,
             cwd: std::path::Path::new("/tmp"),
             worktree: None,
             env_allowlist: None,
@@ -487,6 +488,7 @@ fn a_run_with_no_parent_is_depth_zero_and_bound_by_nothing() {
             task: "the preamble, then the task",
             policy_sha: policies.sha(),
             provider_version: Some("2.1.263 (Claude Code)"),
+            provider_bin_sha256: Some("6c".repeat(32)),
             cwd: std::path::Path::new("/tmp"),
             worktree: None,
             env_allowlist: Some(vec!["PATH".to_string()]),
@@ -513,6 +515,14 @@ fn a_run_with_no_parent_is_depth_zero_and_bound_by_nothing() {
     );
     assert!(line_zero.get("sandbox_kind").is_none());
     assert!(line_zero["sandbox"].is_null());
+    // Build ticket 459: the commit is on every line 0, the binary's hash is
+    // what the launch passed, and no wrapper means no wrapper version.
+    assert_eq!(
+        line_zero["hydra_git_sha"],
+        hydra::provenance::hydra_git_sha()
+    );
+    assert_eq!(line_zero["provider_bin_sha256"], "6c".repeat(32));
+    assert!(line_zero.get("sandbox_version").is_none());
 
     let wrapped = serde_json::to_value(hydra::run::run_start(
         &request("permissive", None),
@@ -520,6 +530,7 @@ fn a_run_with_no_parent_is_depth_zero_and_bound_by_nothing() {
             task: "t",
             policy_sha: policies.sha(),
             provider_version: None,
+            provider_bin_sha256: None,
             cwd: std::path::Path::new("/tmp"),
             worktree: None,
             env_allowlist: None,
@@ -534,6 +545,13 @@ fn a_run_with_no_parent_is_depth_zero_and_bound_by_nothing() {
     .unwrap();
     assert_eq!(wrapped["sandbox_kind"], hydra::sandbox::kind());
     assert_eq!(wrapped["sandbox"], "5b".repeat(32));
+    // A refused spawn passed no hash, so the field is absent, and the version
+    // rides beside the kind wherever this host can read it.
+    assert!(wrapped.get("provider_bin_sha256").is_none());
+    assert_eq!(
+        wrapped["sandbox_version"].as_str().map(str::to_string),
+        hydra::provenance::sandbox_version()
+    );
 }
 
 // --- containment, build ticket 57 -----------------------------------------

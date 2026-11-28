@@ -127,6 +127,40 @@ fn events_prints_the_host_a_record_carries() {
 }
 
 #[test]
+fn events_prints_the_provenance_a_record_carries() {
+    // Build ticket 459: the commit, the binary's hash and the sandbox version
+    // ride on the `run_start` body verbatim, where `host` and `sandbox_kind`
+    // do, and a record without them prints without them.
+    let sandbox = Sandbox::new("show-provenance");
+    let layout = sandbox.layout();
+    let id = "00000000-0000-7000-8000-000000000459";
+    std::fs::write(
+        layout.run_file(id),
+        include_str!("fixtures/records/claude@2.1.261/00000000-0000-7000-8000-000000000459.jsonl"),
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    hydra::show::show(&layout, id, true, &mut out).unwrap();
+    let report: Value = serde_json::from_slice(&out).unwrap();
+    let body = &report["events"][0]["body"];
+    assert_eq!(report["events"][0]["type"], "run_start");
+    assert_eq!(
+        body["hydra_git_sha"],
+        "4594594594594594594594594594594594594594-dirty"
+    );
+    assert_eq!(body["provider_bin_sha256"], "6c".repeat(32));
+    assert_eq!(body["sandbox_version"], "macOS 26.2 (25C56)");
+
+    let layout = write_fixture(&sandbox, true);
+    let mut out = Vec::new();
+    hydra::show::show(&layout, RUN_ID, true, &mut out).unwrap();
+    let report: Value = serde_json::from_slice(&out).unwrap();
+    for name in ["hydra_git_sha", "provider_bin_sha256", "sandbox_version"] {
+        assert!(report["events"][0]["body"].get(name).is_none(), "{name}");
+    }
+}
+
+#[test]
 fn events_lists_every_event_in_file_order_with_its_type_name() {
     let sandbox = Sandbox::new("show-events");
     let layout = write_fixture(&sandbox, true);

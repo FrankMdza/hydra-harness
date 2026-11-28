@@ -43,6 +43,7 @@ pub mod paths;
 pub mod policy;
 pub mod preamble;
 pub mod procinfo;
+pub mod provenance;
 pub mod provider;
 pub mod prune;
 pub mod pty;

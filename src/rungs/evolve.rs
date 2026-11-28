@@ -1782,6 +1782,9 @@ pub fn write_harness_start(
         kind: "run_start",
         schema_version: SCHEMA_VERSION,
         hydra_version: env!("CARGO_PKG_VERSION").to_string(),
+        // The one provenance field a harness run fills: it spawns no binary of
+        // its own and no sandbox wraps it, build ticket 459.
+        hydra_git_sha: Some(crate::provenance::hydra_git_sha().to_string()),
         command: "evolve".to_string(),
         launch_mode: None,
         // A harness run compiles no gate; each child it spawns compiles its own
@@ -1789,8 +1792,10 @@ pub fn write_harness_start(
         gate_sha: None,
         sandbox: None,
         sandbox_kind: None,
+        sandbox_version: None,
         host: crate::record::Host::here(),
         provider_version: None,
+        provider_bin_sha256: None,
         provider_session_id: None,
         task: None,
         policy: None,

@@ -2,7 +2,10 @@
 //!
 //! Reports what a launch would find: the data root, the policy directory, the four
 //! vendor binaries, the policy set sha, and which protected configs are present.
-//! It launches no provider, runs no probe, and writes no run record.
+//! It launches no provider, runs no probe, and writes no run record. Since build
+//! ticket 459 it also prints the three provenance values a launch would put on
+//! line 0 now: Hydra's commit, each provider binary's sha256 and the sandbox's
+//! version.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -75,7 +78,14 @@ pub fn run(layout: &Layout) -> Result<Report> {
                 }
             },
         }
+        out.push_str(&provider_hash_line(provider));
     }
+
+    out.push_str(&format!(
+        "hydra_git_sha {}\n",
+        crate::provenance::hydra_git_sha()
+    ));
+    out.push_str(&sandbox_version_line());
 
     out.push_str(&path_hydra_line());
 
@@ -125,6 +135,38 @@ fn gate_python_line(out: &mut String, python: &Path, missing: &mut bool) {
     } else {
         *missing = true;
         out.push_str(&format!("gate python {} broken\n", python.display()));
+    }
+}
+
+/// The `provider_bin_sha256` a launch would record now, or nothing when the
+/// binary is not on `PATH`, which the version line above already says. The
+/// child inherits this process's `PATH` verbatim, so this is the binary the
+/// launch would exec.
+fn provider_hash_line(provider: Provider) -> String {
+    let Some(path) =
+        crate::provenance::resolve_on_path(provider.binary(), std::env::var_os("PATH").as_deref())
+    else {
+        return String::new();
+    };
+    match crate::provenance::binary_sha256(&path) {
+        Some(sha) => format!("{} sha256 {sha} {}\n", provider.binary(), path.display()),
+        None => format!(
+            "{} sha256 unreadable {}\n",
+            provider.binary(),
+            path.display()
+        ),
+    }
+}
+
+/// The `sandbox_version` a launch would record now. A report, never a
+/// refusal: the launch refuses on its own when the wrapper is missing.
+fn sandbox_version_line() -> String {
+    if !crate::sandbox::wraps_launches() {
+        return "sandbox_version none, launches on this host are not wrapped\n".to_string();
+    }
+    match crate::provenance::sandbox_version() {
+        Some(version) => format!("sandbox_version {version}\n"),
+        None => format!("sandbox_version {} unreadable\n", crate::sandbox::kind()),
     }
 }
 

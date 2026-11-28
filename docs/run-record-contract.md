@@ -183,10 +183,12 @@ A refused spawn writes this line and then `run_end`, and nothing between them (s
 | Field | Notes |
 |---|---|
 | `schema_version` | integer, the contract version this file was written under (section 15) |
-| `hydra_version` | the binary that wrote it |
+| `hydra_version` | the binary that wrote it, as `Cargo.toml`'s version, which stands still across many commits |
+| `hydra_git_sha` | the commit the binary was built from, as `git rev-parse HEAD` answered at build time, with `-dirty` appended when a file that compiles into the binary differed from that commit, or `"unknown"` for a build outside a git checkout or without git. Never null. Filled on every `run_start` a build since 2026-11-28 writes, the harness run included, and absent on every record before. Added for build ticket 459 under section 15's rule for a new field |
 | `command` | the Hydra command that minted this run id: `run`, `evolve`, `resume` or `curate` |
 | `launch_mode` | `recorded` or `interactive`, null on a harness run |
 | `provider_version` | the string the binary printed, read at launch |
+| `provider_bin_sha256` | the sha256 of the file the launch execs as the provider, found on the child's `PATH` with links resolved. Present wherever `provider_version` was read and the file could be read; absent on a refused spawn that asked no binary, on a harness run, where the file could not be read, and on every record before 2026-11-28. Never null. The file is the one `PATH` names, so where that is a launcher script the hash is the script's. Added for build ticket 459 under section 15's rule for a new field |
 | `provider_session_id` | the provider's own id, sometimes late and sometimes absent |
 | `task` | the full task string as passed, preamble included |
 | `policy` | the policy name in force |
@@ -195,6 +197,7 @@ A refused spawn writes this line and then `run_end`, and nothing between them (s
 | `gate_sha` | the sha256 of the compiled gate script this run was launched with, absent on a run that compiled no gate and on every record written before build ticket 49 closed on 2026-09-15 under section 15's rule for a new field; see below |
 | `sandbox` | the sha256 of the macOS seatbelt profile the launch was wrapped in, null where no sandbox wrapped it, absent on every record written before build ticket 68 closed on 2026-09-21 under section 15's rule for a new field. The profile is written beside the gate as `sandbox.sb` |
 | `sandbox_kind` | the kind of profile `sandbox` hashed, `"seatbelt"` when a seatbelt profile wrapped the launch, absent otherwise. Absent means unknown rather than unsandboxed, and a present kind beside a `sandbox` that holds no sha is an error. Added 2026-10-15 for build ticket 316 under section 15's rule for a new field |
+| `sandbox_version` | the version of the wrapper `sandbox_kind` names: what `bwrap --version` printed on Linux, and on macOS, where the seatbelt is the system's and has no version of its own, the OS product name, version and build, as `"macOS 26.2 (25C56)"`. Present only beside `sandbox_kind`, and a version beside no kind is an error. Absent where the version could not be read and on every record before 2026-11-28. Never null. Added for build ticket 459 under section 15's rule for a new field |
 | `host` | the machine that wrote the record: `os` and `arch` as the binary was built for (`std::env::consts`), `machine` as `gethostname(3)` answered, all three strings and all three required when `host` is present, never null. Never the user name. `policy_sha` and `base_tree` name content and read the same on two machines at one commit, so this is the one field that says which wrote it. Absent on a record before 2026-10-15 and where the hostname did not answer. Added for build ticket 316 under section 15's rule for a new field |
 | `scopes` | the absolute paths the gate was compiled against, keyed by scope name; see below |
 | `cwd` | the directory the child was launched in |
@@ -407,10 +410,10 @@ Hydra lines" holds without an exception.
 
 | Field | On a harness run |
 |---|---|
-| `command`, `cwd`, `depth`, `pid`, `process_start_time`, `schema_version`, `hydra_version`, `host` | filled |
+| `command`, `cwd`, `depth`, `pid`, `process_start_time`, `schema_version`, `hydra_version`, `hydra_git_sha`, `host` | filled |
 | `provider_version`, `provider_session_id`, `launch_mode`, `task`, `policy`, `policy_sha`, `worktree`, `subscription`, `floor_lifted`, `sandbox` | null |
 | `provider` and `model` | null too, and on the envelope rather than in the body (section 4) |
-| `skills`, `mcp`, `auth`, `env_allowlist`, `scopes`, `gate_sha`, `parent_policy`, `resumed_from`, `sandbox_kind` | **absent**, not null |
+| `skills`, `mcp`, `auth`, `env_allowlist`, `scopes`, `gate_sha`, `parent_policy`, `resumed_from`, `sandbox_kind`, `sandbox_version`, `provider_bin_sha256` | **absent**, not null |
 
 No gate is compiled, so `floor_lifted` is null and `gate_sha` is absent. `subscription` is null
 because nothing was spent by the pass itself.
@@ -421,12 +424,14 @@ default set, as the pass normalized them. A pass written before that ticket has 
 fresh review reads its absence as the default set. It is not counted in the paragraph below, which
 counts the keys every `run_start` body carries.
 
-**Eight fields of twenty-seven are filled, and that number belongs in the contract rather than in a
-reader's discovery.** The twenty-seven are the keys of a `run_start` body, the `type` discriminator
-left out: nine of them absent, ten null, eight filled. The count was twenty-eight when this
-paragraph was written and has moved four times since, as `scopes`, `resumed_from` and `gate_sha`
-landed and then, on 2026-10-15, as build ticket 316 counted `sandbox`, which build 68 had added
-without moving it, beside `host` and `sandbox_kind`; whoever adds the next field moves it again. Seven of twenty-four is the strongest argument
+**Nine fields of thirty are filled, and that number belongs in the contract rather than in a
+reader's discovery.** The thirty are the keys of a `run_start` body, the `type` discriminator
+left out: eleven of them absent, ten null, nine filled. The count was twenty-eight when this
+paragraph was written and has moved five times since, as `scopes`, `resumed_from` and `gate_sha`
+landed, then on 2026-10-15 as build ticket 316 counted `sandbox`, which build 68 had added
+without moving it, beside `host` and `sandbox_kind`, and on 2026-11-28 as build ticket 459 added
+`hydra_git_sha`, filled, and `provider_bin_sha256` and `sandbox_version`, absent; whoever adds the
+next field moves it again. Nine of thirty is the strongest argument
 anyone will ever make for reversing this decision, so it should be in front of whoever makes it. What bought it: the proposer and the judges need a
 parent that exists. Without one they are four unrelated runs at depth 0, and a human who hits Ctrl-C
 on `hydra evolve` leaves detached children that nothing can group. The alternatives were parenting
@@ -476,7 +481,7 @@ for line 0. Measured 2026-09-15: 4 of 203 records carry it and all four are inte
 
 | Field | On an interactive run |
 |---|---|
-| `provider`, `provider_version`, `model`, `provider_session_id`, `task`, `cwd`, `depth`, `pid`, `process_start_time`, `command`, `schema_version`, `hydra_version` | filled |
+| `provider`, `provider_version`, `provider_bin_sha256`, `model`, `provider_session_id`, `task`, `cwd`, `depth`, `pid`, `process_start_time`, `command`, `schema_version`, `hydra_version`, `hydra_git_sha` | filled |
 | `launch_mode` | `interactive` |
 | `env_allowlist`, `auth`, `subscription` | filled; Hydra still builds the environment and still checks the login |
 | `policy`, `policy_sha`, `floor_lifted` | **null**; no gate is compiled, so no policy is in force |
@@ -1136,7 +1141,8 @@ check sits in the launch.** `containment` is decided from the launching process'
 and `policy_narrowing` from the parent's record, both before anything is probed, so their
 `run_start` carries the requested policy and the parent's beside it, `pid` and
 `process_start_time` null, and no provider fields. The other three fire after the pre-flight has
-already read the provider's version, listed its skills and inspected its auth, so they carry those.
+already read the provider's version, listed its skills and inspected its auth, so they carry those,
+and `provider_bin_sha256` beside the version (build ticket 459).
 Measured 2026-09-15: the one refused spawn on this machine, `01a07514-ac48`, is a `skill_collision`
 and carries `provider_version`, `task`, `policy`, `auth` and a 28-name `skills.resolved`. That is
 the record doing its job, not a bug: the collision is only legible beside the listing that found it.
@@ -1452,6 +1458,15 @@ type do not remove or repurpose any existing field; schema version remains 1. Ol
 not acquire evidence the provider never recorded, and absence remains valid. Build 339 adds
 `arguments_sha256` as the second shape of a row, under the same rule: a shell row reads as it
 did, and no existing field changes.
+
+**2026-11-28: `run_start.hydra_git_sha`, `run_start.provider_bin_sha256` and
+`run_start.sandbox_version` are additive (build 459).** None of them re-types `hydra_version` or
+`provider_version`, which keep the strings they held; schema version remains 1. The validator
+checks the three for shape when present and never for presence: the commit as 40 or 64 hex digits
+with an optional `-dirty`, or `unknown`; the binary's hash as a hex sha256; the version as a string,
+and only beside `sandbox_kind`. A null in any of them is an error, because each is absent when it
+does not apply. Fixture `00000000-0000-7000-8000-000000000459` under `claude@2.1.261` carries all
+three, and every older fixture validates unchanged.
 
 **2026-10-15: `run_start.host` and `run_start.sandbox_kind` are additive (build 316).** Two new
 fields, neither re-typing `sandbox`, which stays the sha-or-null it was; schema version remains 1.

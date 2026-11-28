@@ -439,9 +439,11 @@ fn run_gated(request: Request) -> Result<RunResult> {
         kind: "run_start",
         schema_version: SCHEMA_VERSION,
         hydra_version: env!("CARGO_PKG_VERSION").to_string(),
+        hydra_git_sha: Some(crate::provenance::hydra_git_sha().to_string()),
         command: "run".to_string(),
         launch_mode: Some("interactive".to_string()),
         provider_version: Some(provider_version),
+        provider_bin_sha256: crate::provenance::provider_bin_sha256(Provider::Claude, &child_env),
         provider_session_id: Some(session.clone()),
         task: request.task.clone(),
         policy: Some(policy.to_string()),
@@ -454,6 +456,11 @@ fn run_gated(request: Request) -> Result<RunResult> {
             .sandbox_sha
             .as_ref()
             .map(|_| crate::sandbox::kind()),
+        sandbox_version: prep
+            .spawn
+            .sandbox_sha
+            .as_ref()
+            .and_then(|_| crate::provenance::sandbox_version()),
         host: crate::record::Host::here(),
         scopes: Some(prep.scopes.clone()),
         cwd: prep.cwd.display().to_string(),
@@ -604,6 +611,7 @@ fn run_ungated(request: Request) -> Result<RunResult> {
         kind: "run_start",
         schema_version: SCHEMA_VERSION,
         hydra_version: env!("CARGO_PKG_VERSION").to_string(),
+        hydra_git_sha: Some(crate::provenance::hydra_git_sha().to_string()),
         command: "run".to_string(),
         // The gated interactive path compiles a gate like a recorded run does;
         // build ticket 49 wants its sha here and this path does not thread it out
@@ -612,9 +620,11 @@ fn run_ungated(request: Request) -> Result<RunResult> {
         gate_sha: None,
         sandbox: None,
         sandbox_kind: None,
+        sandbox_version: None,
         host: crate::record::Host::here(),
         launch_mode: Some("interactive".to_string()),
         provider_version: Some(provider_version),
+        provider_bin_sha256: crate::provenance::provider_bin_sha256(provider, &child_env),
         // Known before the child starts on `claude`, unlike a recorded run's:
         // it takes `--session-id` rather than minting its own, so line 0
         // carries it from the first write rather than arriving late on an init
