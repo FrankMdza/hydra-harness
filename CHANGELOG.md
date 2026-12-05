@@ -4,6 +4,73 @@ Dates are when the change landed on `master`. Run ids are the evidence.
 
 ## Unreleased
 
+- 2026-11-28.
+  - `run_start` carries three additive provenance fields under contract 15: `hydra_git_sha`
+    (stamped by `build.rs` from `git rev-parse HEAD` with `-dirty` when compiled inputs differ,
+    or `"unknown"` outside a checkout), `provider_bin_sha256` (the SHA-256 of the resolved
+    provider binary on the child's `PATH`), and `sandbox_version` (`bwrap --version` on Linux,
+    or `SystemVersion.plist` product name, version and build on macOS, beside `sandbox_kind`).
+    `hydra doctor` prints all three. Build 459, commit `886b33cf`.
+- 2026-11-14.
+  - `agy`'s `manage_task` splits on `Action`: `list`, `kill` and `status` stay `provider_native`,
+    while `send_input` and any missing, non-string or unlisted `Action` map to `opaque_shell` and
+    are refused under every shipped policy. Build 426, commit `f5200d2f`.
+  - `hydra resume` prints the source run's `worktree.path` on stderr with whether it exists and
+    its uncommitted and ignored file counts (through `CheckoutGit::for_run`), and prepends a
+    notice after the task preamble telling the resumed run that earlier edits are not in the new
+    checkout. Build 424, commit `fe246623`.
+  - `agy` 1.5.8's `read_file` (`file_read` on `Path`, resolved against the worktree),
+    `write_file` and `edit_file` (`file_write` on `TargetFile`) enter the capability table;
+    unrecognized tools and wrong or missing field names fail closed. Build 423, commit `ecb1a127`.
+  - `hydra reap --temp-folders [--delete]` lists `hydra-spawn-*` directories in `$TMPDIR` with
+    their sizes and active holders, and removes unused ones with `--delete`. `tests/spawn.rs` now
+    cleans up its temp roots when a test passes or panics, and
+    `hydra_root_is_refused_from_inside_a_seatbelt` stops at the non-ASCII data-root check instead
+    of launching a live run. Build 420, commit `5650db09`.
+- 2026-11-10.
+  - `waiting_parents::measure` in `src/waiting_parents.rs` tallies parents blocking inside
+    `delegate` across `runs/` read-only; no recorded run waits on a child through `delegate`, so
+    wake-on-message is dropped. Build 390 and map 141, commit `a1781119`.
+  - `agy` 1.5.5 does not list a skill whose directory is a symbolic link, so `Provider::copies_skills()`
+    now copies skills into `.agents/skills/` for `agy` (files `0444`, directories `0555`) just as
+    for `codex`, and the watcher checks the copy against the snapshot at exit. Collision
+    remediation notes when the provider lists none of its linked skills. Build 398, commit `a0f0588b`.
+  - `crates/manifest-sign` verifies `hydra-round-manifest-v1` manifests signed with both
+    ML-DSA-65 (`fips204` 0.5.0) and Ed25519 (`ed25519-dalek` 2.2.0) against caller-pinned public
+    keys, checking sorted relative paths, lengths and SHA-256 digests before returning artifact
+    bytes. Verified against NIST ACVP ML-DSA-65 vectors and cross-checked with `libcrux-ml-dsa`
+    in tests. `hydra` gains no dependency on it. Build 382, commit `5ae0633d`.
+  - Cross-provider credential isolation: `credential_rules` in `src/sandbox.rs` denies `~/.ssh`,
+    `~/.config/gcloud`, `~/.config/gh`, `.env` in `~/hydra`, Hydra's tree and checkout, and every
+    other provider's credential paths (`~/.claude/.credentials.json`, `~/.codex/auth.json`,
+    `~/.cursor`, `~/.gemini/oauth_creds.json`, `~/.gemini/gemini-credentials.json`,
+    `~/.gemini/antigravity-cli/antigravity-oauth-token`) under every policy in both launch modes
+    and both macOS seatbelt and Linux bubblewrap. Build 387, commit `278d65fa`.
+- 2026-11-04.
+  - `hydra resume` preserves the source run's depth and parent policy bound: `Lineage::for_request`
+    reads line 0 of the source record (following `resumed_from`) and checks the resume against the
+    source's parent rather than resetting depth to 0. Build 389, commit `3d5bb030`.
+- 2026-11-01.
+  - A gated interactive session writes neither `~/.claude.json` nor `~/.claude/history.jsonl`.
+    `claude` 2.1.312 runs with both denied. Map 99, build 378, run `01a198c6`.
+  - The `ci` workflow parses again. Builds 363 and 364 left a `run:` line ending in `::`, which
+    YAML reads as a mapping, so GitHub started no `ci` job on master from 2026-10-28.
+    `tests/workflows.rs` parses every workflow and fails on a `run` that is not a string.
+  - Dependencies: `sha2` 0.11, `yaml-rust2` 0.13, `actions/checkout` v7.0.1 in `ci`, and the
+    minor and patch group, the four Dependabot pull requests of 2026-10-15. No code changed.
+- 2026-10-28.
+  - The provider probes run inside the run's own seatbelt or bwrap profile: `claude`'s skill
+    probe and `agy`'s `/skills` and `/hooks`. Before, a committed `.claude/settings.local.json`
+    ran its `SessionStart` and `UserPromptSubmit` hooks under no wrapper. A launch now compiles
+    the gate before the probe, so every handoff refusal's line 0 carries `scopes`. Build 375,
+    run `01a1859e`.
+  - A bubblewrap launch passes `--unshare-pid`, so a `setsid` process a run leaves behind dies
+    when bwrap's command exits, measured in Docker. Docker now needs
+    `--security-opt systempaths=unconfined` for bwrap to mount `/proc`. Build 376, run
+    `01a1859f`.
+  - The `cursor-agent mcp` pre-flight and a gated interactive `claude` session's skill probe run
+    inside the run's profile too, the interactive one after `narrow_for_copilot`.
+    `inject_skills` is gone. Build 377, run `01a185ae`.
 - 2026-10-27.
   - `codex` 0.160.0's `webrun` is a hooked `network_read` row in the capability table. The row
     replays from `web_search` `open_page` items, with a fixture in the corpus and a `Limit`
@@ -66,27 +133,6 @@ Dates are when the change landed on `master`. Run ids are the evidence.
     inside. The git failure of the first launch came from Hydra's provider probe, which runs
     unwrapped on both platforms. `--new-session` gives the provider its own process group, so
     build 372's kill misses it on Linux. The home plugin roots are now created before compose.
-- 2026-10-28.
-  - The provider probes run inside the run's own seatbelt or bwrap profile: `claude`'s skill
-    probe and `agy`'s `/skills` and `/hooks`. Before, a committed `.claude/settings.local.json`
-    ran its `SessionStart` and `UserPromptSubmit` hooks under no wrapper. A launch now compiles
-    the gate before the probe, so every handoff refusal's line 0 carries `scopes`. Build 375,
-    run `01a1859e`.
-  - A bubblewrap launch passes `--unshare-pid`, so a `setsid` process a run leaves behind dies
-    when bwrap's command exits, measured in Docker. Docker now needs
-    `--security-opt systempaths=unconfined` for bwrap to mount `/proc`. Build 376, run
-    `01a1859f`.
-  - The `cursor-agent mcp` pre-flight and a gated interactive `claude` session's skill probe run
-    inside the run's profile too, the interactive one after `narrow_for_copilot`.
-    `inject_skills` is gone. Build 377, run `01a185ae`.
-- 2026-11-01.
-  - A gated interactive session writes neither `~/.claude.json` nor `~/.claude/history.jsonl`.
-    `claude` 2.1.312 runs with both denied. Map 99, build 378, run `01a198c6`.
-  - The `ci` workflow parses again. Builds 363 and 364 left a `run:` line ending in `::`, which
-    YAML reads as a mapping, so GitHub started no `ci` job on master from 2026-10-28.
-    `tests/workflows.rs` parses every workflow and fails on a `run` that is not a string.
-  - Dependencies: `sha2` 0.11, `yaml-rust2` 0.13, `actions/checkout` v7.0.1 in `ci`, and the
-    minor and patch group, the four Dependabot pull requests of 2026-10-15. No code changed.
 
 ## 0.3.0, 2026-10-15
 
@@ -172,7 +218,7 @@ Dates are when the change landed on `master`. Run ids are the evidence.
   write `rungs/<pass-id>` branches and the old `ouroboros/` ones still resolve (2026-09-21,
   build ticket 62).
 - The tenth `evolve` pass is the first the panel offered: four judges, `codex` among them,
-  all pass on a two-word patch, on `rungs/01a0c4b4-81ec`; the human merged it as e0c782b, the
+  all pass on a two-word patch, on `rungs/01a0c4b4-81ec`; the human merged it as 24cade6, the
   first change to land through rung two (2026-09-21).
 - `hydra logs --follow` waits up to two seconds, not one poll, for the closing line after the
   pid reads dead, because a loaded machine can take longer than 100ms between the reap and the

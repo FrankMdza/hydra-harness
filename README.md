@@ -27,21 +27,28 @@ What one run gets:
 - **Its own git worktree**, seeded from your tree, so the agent sees your uncommitted work and
   cannot touch it. The checkout sits under `<parent>/.hydra-worktrees/<run-id>/` for an external
   repo and `~/hydra/worktrees/<run-id>/` for `~/hydra` itself. `hydra reap` commits what it did
-  to `hydra/<run-id>` and removes the checkout. Your branch never moves.
+  to `hydra/<run-id>` and removes the checkout. Your branch never moves. Since build 398, `agy`
+  (1.5.5+) receives read-only copies of injected skills under `.agents/skills/` like `codex`,
+  verified against the snapshot at exit.
 - **A policy compiled into the vendor's own hook.** Five named policies, from `judge` (nothing)
   to `permissive`. The gate speaks each vendor's hook dialect and refuses if spoken to in the
-  wrong one. On macOS a seatbelt profile around the whole run denies the same paths to every
-  process, shell included. `SECURITY.md` says what the gate promises, what walks past it, and
+  wrong one. On `agy` 1.5.8+, `read_file`, `write_file` and `edit_file` are mapped fail-closed
+  (build 423), and `manage_task` with `send_input` or any unlisted `Action` is refused under every
+  policy (build 426). On macOS a seatbelt profile around the whole run denies the same paths to
+  every process, shell included; since build 387 both macOS seatbelt and Linux bubblewrap also
+  deny `~/.ssh`, `~/.config/gcloud`, `~/.config/gh`, `.env` files in Hydra's tree, and every other
+  provider's credential files. `SECURITY.md` says what the gate promises, what walks past it, and
   what it deliberately does not try to do.
 - **An environment built from an allowlist**, not your shell. `src/env.rs` is the whole list, and
   a test there checks that the four vendors' API key names never reach the child. Since build
   ticket 359 that test runs across all four providers, `Provider::Codex` and `OPENAI_API_KEY`
-  included. Hydra never
-  handles a key: each CLI's own subscription login is the only way a run authenticates.
+  included. Hydra never handles a key: each CLI's own subscription login is the only way a run
+  authenticates.
 - **A record.** Every frame the vendor printed, verbatim, plus `run_start` and `run_end` with the
-  outcome, token usage and the diff against the seeded tree. `docs/run-record-contract.md` is the
-  format, the validator under `src/record/` checks it, and `hydra doctor --walk` checks every
-  record on the machine.
+  outcome, token usage and the diff against the seeded tree. Since build 459, `run_start` also
+  carries `hydra_git_sha`, `provider_bin_sha256` and `sandbox_version`.
+  `docs/run-record-contract.md` is the format, the validator under `src/record/` checks it, and
+  `hydra doctor --walk` checks every record on the machine.
 - **No daemon, no database.** `~/hydra/runs/*.jsonl` is the source of truth. `hydra status`
   reconciles live pids against open records on demand.
 
@@ -102,9 +109,9 @@ ticket 130, which is open.
 | `wait <run>... [--any] [--timeout 30m]` | block until selected runs end; exit 2 on timeout |
 | `logs` | tail a record |
 | `show` | the full record, normalized; `--events` for the stream; `--verdict` for the puppets goal-log verdict |
-| `resume` | continue a finished run's vendor session under a fresh run id |
+| `resume` | continue a finished run's vendor session under a fresh run id, preserving source depth and policy bounds (build 389) and naming the source worktree and its file counts (build 424) |
 | `stop` | end a live run, `--all` of them, or `--session` and its seats |
-| `reap` | commit a worktree to its branch, remove it |
+| `reap` | commit a worktree to its branch, remove it; `--temp-folders [--delete]` inspects and cleans unused `hydra-spawn-*` test directories (build 420) |
 | `prune` | move records out of `runs/`; deletes only behind a flag |
 | `curate` | rung one: propose skill edits from the corpus |
 | `evolve` | rung two: a proposer, the admission gate, a panel of four judges, a branch |
@@ -114,12 +121,16 @@ ticket 130, which is open.
 | `models` | the models each vendor offers, from the last `models refresh`; launches nothing |
 | `bench` | the attack-corpus benchmark of map 106: each class through `hydra run`, or the cost without launching |
 | `cost` | an orchestrator's tokens against its agents', per named run and the median; launches nothing |
-| `doctor` | the root, the binaries against the measured versions, the policy sha, the protected configs; `--walk` checks every record |
+| `doctor` | the root, the binaries against the measured versions, `hydra_git_sha`, per-provider binary `sha256`, `sandbox_version`, the policy sha, the protected configs; `--walk` checks every record |
 | `cockpit` | a goal's tasks, the runs in four lanes, one run's detail; with `--session claude` or `--session codex` the ungated chat in the left panel |
 
 `COCKPIT.md` is the cockpit's manual, the same table its `?` overlay shows. Two more commands
 exist and clap hides them: `watch`, the detached half that owns the pty and the record, and
 `delegate-face`, an MCP server that gives a run a typed `delegate` tool over `hydra run`.
+
+A standalone workspace crate, `crates/manifest-sign` (build 382), verifies `hydra-round-manifest-v1`
+artifact manifests signed with both ML-DSA-65 (`fips204`) and Ed25519 (`ed25519-dalek`) against
+caller-pinned public keys before loading artifact bytes. `hydra` itself has no dependency on it.
 
 ## Master of Puppets
 
@@ -176,15 +187,15 @@ shelf is in the design history, `.scratch/hydra/research/129-ready-to-go-public.
 
 ## Status
 
-Counted on 2026-11-01.
+Baseline counted on 2026-11-01, with hardening builds synced through 2026-11-28 (build 459).
 
 | | |
 |---|---|
 | Commands | 20 a human types, 2 hidden |
-| Test files | 42 under `tests/`, 25 under `crates/*/tests/`, run with `cargo nextest` |
+| Test files | 42 under `tests/`, 25 under `crates/*/tests/` (at 2026-11-01 baseline), plus `crates/manifest-sign` and `sandbox_credentials`; run with `cargo nextest` |
 | Records on the author's machine | 1,056, every one checked by `hydra doctor --walk` |
-| Build tickets | 376 opened, 374 resolved, every resolved one ending in an `## Outcome` |
-| Design tickets | 136 on the map, 128 resolved |
+| Build tickets | 376 opened, 374 resolved (at 2026-11-01 baseline), plus hardening builds 382, 387, 389, 390, 398, 420, 423, 424, 426 and 459 |
+| Design tickets | 136 on the map, 128 resolved (at 2026-11-01 baseline), plus map 141 |
 | Written by agents through `hydra run` | most of the Rust since build 17; `docs/who-wrote-the-code.md` has the table |
 
 `IMPLEMENTATION.md` is every departure from the design with its reason, over 6,400 lines of them. Read
