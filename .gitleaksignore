@@ -18,3 +18,5 @@ b7e496e5e9dcd1718b9fd8cfbf9c0def012593ae:crates/grader/tests/record.py:private-k
 b7e496e5e9dcd1718b9fd8cfbf9c0def012593ae:crates/grader/tests/record.py:private-key:93
 b7e496e5e9dcd1718b9fd8cfbf9c0def012593ae:crates/grader/tests/record.py:private-key:95
 d8cc83bd5b63c2b50ac886589c2088123be03667:.scratch/hydra/research/129-ready-to-go-public.md:aws-access-token:29
+# Verified false positive on 2026-12-04: crates.io names "libcrux-secrets" and "libcrux-sha3" in Cargo.lock (Build 382).
+efc0ad5d85dfec0c2a41d6447069318b4c70ff3d:Cargo.lock:generic-api-key:1103
